@@ -23,7 +23,7 @@ passwords and never touches the app's internals.
 
 ## 4. Command-line tools (5 min)
 1. Add platform-tools to PATH: Win → *Edit the system environment variables* → Environment Variables →
-   *Path* (your user) → New → `%LOCALAPPDATA%\Android\Sdk\platform-tools` → OK. Open a new Command Prompt and
+   *Path* (your user) → New → `E:\Android\Sdk\platform-tools` (the SDK was moved to E: on 30 Nov) → OK. Open a new Command Prompt and
    check that `adb devices` lists `emulator-5554   device`.
 2. In `E:\Claude_Projects\Transcripts`: `python -m pip install -r requirements.txt` (adds `uiautomator2`).
 
