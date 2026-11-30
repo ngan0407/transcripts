@@ -1,10 +1,30 @@
 {
- "note": "Quartr mobile app on the Android emulator (UI reading only; you do all sign-ins). package is filled in by `quartr-doctor`. pause_s / scroll_pause_s: random pause ranges in seconds; per_run_cap: transcripts per run. selectors: words matched against on-screen text / descriptions / ids; adjust if the app's labels differ.",
+ "note": "Quartr mobile app on the Android emulator (UI reading only; you do all sign-ins). package is filled in by `quartr-doctor`. pause_s / scroll_pause_s: random pause ranges in seconds; per_run_cap: transcripts per run. selectors: words matched against on-screen text / descriptions / ids; adjust if the app's labels differ. avd/auto_start/auto_stop/headless: quartr-pull starts the phone without a window when none is running and shuts it down afterwards (sign-ins kept); a phone you opened yourself is left running.",
  "package": "",
  "device_serial": "",
- "pause_s": [2.0, 5.0],
- "scroll_pause_s": [0.8, 1.6],
+ "pause_s": [
+  1.2,
+  2.5
+ ],
+ "scroll_pause_s": [
+  0.5,
+  1.0
+ ],
  "per_run_cap": 100,
  "max_scrolls": 400,
- "event_types": ["earnings", "conference", "fireside", "investor_day"]
+ "event_types": [
+  "earnings",
+  "conference",
+  "fireside",
+  "investor_day"
+ ],
+ "avd": "Pixel_7",
+ "auto_start": true,
+ "auto_stop": true,
+ "headless": true,
+ "emulator_args": [
+  "-no-boot-anim",
+  "-no-audio"
+ ],
+ "boot_timeout_s": 300
 }

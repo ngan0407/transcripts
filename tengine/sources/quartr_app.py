@@ -32,6 +32,12 @@ DEFAULTS = {
     "per_run_cap": 100,            # transcripts per run
     "max_scrolls": 400,            # per transcript
     "event_types": ["earnings", "conference", "fireside", "investor_day"],
+    "avd": "Pixel_7",              # emulator phone started/stopped by the extractor when none is running
+    "auto_start": True,            # start the emulator if no device is connected
+    "auto_stop": True,             # shut it down after the run (only if the extractor started it)
+    "headless": True,              # start without a window (no screen needed for reading the app)
+    "emulator_args": ["-no-boot-anim", "-no-audio"],
+    "boot_timeout_s": 300,
     "selectors": {                 # matched case-insensitively against text / content-desc / resource-id
         "search": ["search"],
         "transcript_tab": ["transcript"],
@@ -196,7 +202,7 @@ class App:
     # -- environment
     @staticmethod
     def adb_path() -> str | None:
-        return shutil.which("adb")
+        return adb_path()
 
     def connect(self):
         try:
@@ -292,6 +298,87 @@ class App:
             self.pause("scroll_pause_s")
 
 
+def _sdk() -> Path | None:
+    try:
+        from .. import android
+        return android.sdk_path()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def adb_path() -> str | None:
+    """PATH first, then the SDK (the desk may have started before PATH was changed)."""
+    p = shutil.which("adb")
+    if p:
+        return p
+    sdk = _sdk()
+    for cand in ([sdk / "platform-tools" / "adb.exe", sdk / "platform-tools" / "adb"] if sdk else []):
+        if cand.exists():
+            return str(cand)
+    return None
+
+
+def devices(adb: str) -> list[str]:
+    out = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=30).stdout
+    return [l.split()[0] for l in out.splitlines()[1:] if len(l.split()) >= 2 and l.split()[-1] == "device"]
+
+
+class Emulator:
+    """Starts the phone headless when nothing is connected and shuts it down afterwards (quick-boot snapshot keeps
+    the user's sign-ins), so the emulator only runs while a pull runs. A phone the user opened is left running."""
+
+    def __init__(self, cfg: Settings, log=print):
+        self.conf, self.log = settings(cfg), log
+        self.adb = adb_path()
+        self.started = False
+        self.serial = ""
+
+    def __enter__(self):
+        if not self.adb:
+            raise Stop("adb not found: add E:\\Android\\Sdk\\platform-tools to PATH")
+        subprocess.run([self.adb, "start-server"], capture_output=True, timeout=60)
+        devs = devices(self.adb)
+        if devs:
+            self.serial = self.conf["device_serial"] or devs[0]
+            self.log(f"emulator     using the running phone {self.serial}")
+            return self
+        if not self.conf["auto_start"]:
+            raise Stop("no phone running and auto_start is off: start Pixel 7 in Android Studio")
+        sdk = _sdk()
+        emu = sdk / "emulator" / "emulator.exe" if sdk else None
+        if not emu or not emu.exists():
+            raise Stop("emulator.exe not found in the SDK")
+        args = [str(emu), "-avd", self.conf["avd"], *self.conf["emulator_args"]]
+        if self.conf["headless"]:
+            args.append("-no-window")
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        self.log(f"emulator     starting {self.conf['avd']}{' (no window)' if self.conf['headless'] else ''}")
+        t0 = time.time()
+        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                         creationflags=flags)
+        self.started = True
+        while time.time() - t0 < float(self.conf["boot_timeout_s"]):
+            devs = devices(self.adb)
+            if devs:
+                self.serial = self.conf["device_serial"] or devs[0]
+                boot = subprocess.run([self.adb, "-s", self.serial, "shell", "getprop", "sys.boot_completed"],
+                                      capture_output=True, text=True, timeout=30).stdout.strip()
+                if boot == "1":
+                    self.log(f"emulator     ready in {time.time() - t0:.0f} s ({self.serial})")
+                    time.sleep(3)
+                    return self
+            time.sleep(3)
+        self.__exit__(None, None, None)
+        raise Stop(f"emulator did not boot within {self.conf['boot_timeout_s']} s")
+
+    def __exit__(self, *exc):
+        if self.started and self.conf["auto_stop"] and self.adb:
+            subprocess.run([self.adb, "-s", self.serial or "emulator-5554", "emu", "kill"], capture_output=True,
+                           timeout=60)
+            self.log("emulator     shut down (sign-ins kept)")
+        return False
+
+
 def raw_path(cfg: Settings, ticker: str, ev: dict) -> Path:
     from ..transcript import slugify
     return cfg.data / "raw" / "quartr" / ticker.upper() / f"{ev.get('date') or 'undated'}_{slugify(ev['title'])}.txt"
@@ -309,9 +396,8 @@ def doctor(cfg: Settings, log=print) -> bool:
         ok = False
     if not adb:
         return False
-    out = subprocess.run([adb, "devices"], capture_output=True, text=True).stdout
-    devs = [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("device")]
-    log(f"devices      {devs or '[none] start the emulator in Android Studio'}")
+    devs = devices(adb)
+    log(f"devices      {devs or '[none] start Pixel 7 (quartr-pull starts it by itself)'}")
     if not devs:
         return False
     serial = settings(cfg)["device_serial"] or devs[0]
@@ -342,6 +428,11 @@ def doctor(cfg: Settings, log=print) -> bool:
 def pull(cfg: Settings, wanted: list[dict], dry_run: bool = False, process=None, log=print) -> list[str]:
     """wanted: [{ticker, company, since?}]. Reads the newest event(s) of each allowed type per company.
     dry_run: one transcript only, saved raw + printed summary, not processed into data/transcripts."""
+    with Emulator(cfg, log):
+        return _pull(cfg, wanted, dry_run, process, log)
+
+
+def _pull(cfg: Settings, wanted: list[dict], dry_run: bool, process, log) -> list[str]:
     from .. import transcript as T
     app = App(cfg, log)
     app.connect()

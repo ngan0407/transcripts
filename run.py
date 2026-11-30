@@ -239,6 +239,9 @@ def cmd_quartr_pull(cfg: Settings, a):
     print(f"Quartr pull for {len(wanted)} names: {', '.join(w['ticker'] for w in wanted)}")
     done = quartr_app.pull(cfg, wanted, process=process)
     print(f"pulled {len(done)} transcripts")
+    if a.deepdive and done:                    # fold the new transcripts straight into the dossier
+        a.slug, a.stage = a.deepdive, "all"
+        cmd_deepdive(cfg, a)
 
 
 def cmd_audio(cfg: Settings, a):
