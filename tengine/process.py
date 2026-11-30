@@ -53,10 +53,12 @@ def _key_lines(tr: dict) -> dict[str, str]:
             m = SUPPLY.search(s)
             if m:
                 out.setdefault(f"supply:{supply_label(m.group(0))}", short_quote(s, SUPPLY))
-            elif GUIDE.search(s) and "%" in s:
-                g = GUIDE.search(s).group(0).lower()
-                out.setdefault(f"guidance:{g}", short_quote(s, GUIDE))
     return out
+
+
+def prepared_words(tr: dict) -> int:
+    return sum(len(t.get("text", "").split()) for t in tr.get("turns", [])
+               if t.get("section") == "prepared" and t.get("role_class") not in ("operator", "analyst"))
 
 
 def process(cfg: Settings, tr: dict) -> tuple[list[dict], dict]:
@@ -67,8 +69,12 @@ def process(cfg: Settings, tr: dict) -> tuple[list[dict], dict]:
     if prev:
         rec, side = prev
         before, now = set(side.get("metrics_seen", [])), set(extra["metrics_seen"])
-        out_extra["metrics_added"] = sorted(now - before)
-        out_extra["metrics_dropped"] = sorted(before - now)
+        # compare like with like: a Q&A-only follow-up call vs a full call would 'drop' every prepared metric
+        w_prev, w_now = side.get("prepared_words", 0), prepared_words(tr)
+        comparable = not w_prev or not w_now or min(w_prev, w_now) / max(w_prev, w_now) >= 0.4
+        if comparable:
+            out_extra["metrics_added"] = sorted(now - before)
+            out_extra["metrics_dropped"] = sorted(before - now)
         old = side.get("key_lines", {})
         for k, q_prev in old.items():
             kind = k.split(":", 1)[0]
@@ -89,7 +95,7 @@ def process(cfg: Settings, tr: dict) -> tuple[list[dict], dict]:
                          "reason": f"'{m}' mentioned on {rec['date']} but not in this event (check if it was hidden)",
                          "links": {"x_calls": [], "theses": [], "themes": []}})
     save_json(sidecar_path(cfg, tr), {"family": family(tr), "metrics_seen": extra["metrics_seen"],
-                                      "key_lines": key_lines})
+                                      "key_lines": key_lines, "prepared_words": prepared_words(tr)})
     return sigs, out_extra
 
 

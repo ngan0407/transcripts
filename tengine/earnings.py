@@ -21,12 +21,17 @@ from . import transcript as T
 from .config import Settings, load_json, save_json
 from .links import Context
 
-RAISE = re.compile(r"\b(rais(e|ed|ing)|increas(e|ed|ing) (our|the) (outlook|guidance|forecast)|up from|above (our|the) "
-                   r"(prior|previous)|now expect[^.]{0,60}\b(higher|up)\b|beat(ing)? the high end)\b", re.I)
-LOWER = re.compile(r"\b(lower(ed|ing)? (our|the)|reduc(e|ed|ing) (our|the) (outlook|guidance|forecast)|cut (our|the)|"
-                   r"compared with our previous range|below (our|the) (prior|previous)|down from)\b", re.I)
+GUIDE_WORD = re.compile(r"\b(expect|guid|outlook|forecast|now see|target)", re.I)
+RAISE = re.compile(r"\b(rais(e|ed|ing) (our|the|its)?\s*[\w' -]{0,30}(guidance|outlook|forecast|range|target)|"
+                   r"increas(e|ed|ing) (our|the) (outlook|guidance|forecast)|beat(ing)? the high end|"
+                   r"above (our|the) (prior|previous) (outlook|guidance|range))\b", re.I)
+UP_FROM = re.compile(r"\bup from\b(?![^.]{0,40}\b(today|a year ago|last year|year[- ]over[- ]year)\b)", re.I)
+LOWER = re.compile(r"\b((lower|cut|reduc|trim)\w* (our|the|its) [\w' -]{0,30}(outlook|guidance|forecast|range|target)|"
+                   r"compared (with|to) our previous range|below (our|the) (prior|previous) (outlook|guidance|range)|"
+                   r"down from (our|the) (prior|previous))\b", re.I)
 KEEP = re.compile(r"\b(reaffirm\w*|reiterat\w*|maintain\w* (our|the)|remain on (track|target)|unchanged|consistent "
                   r"with the outlook)\b", re.I)
+COST_LINE = re.compile(r"\b(capex|capital expenditure|operating expense|opex|tax rate|share count|interest expense)\b", re.I)
 
 
 def _e(x) -> str:
@@ -41,7 +46,7 @@ def _q(t: str) -> str:
 def guidance_move(quote: str) -> str:
     if LOWER.search(quote):
         return "lowered"
-    if RAISE.search(quote):
+    if RAISE.search(quote) or (UP_FROM.search(quote) and GUIDE_WORD.search(quote)):
         return "raised"
     if KEEP.search(quote):
         return "reaffirmed"
@@ -166,6 +171,8 @@ def scorecard_report(cfg: Settings, ticker: str) -> dict | None:
     rows, net = [], 0
     for s in g_now:
         move = guidance_move(s["quote"])
+        if COST_LINE.search(s["quote"]) and move in ("raised", "lowered"):
+            move = f"{move} (cost line)"      # a higher capex/opex guide is not a bullish raise: kept out of the net read
         net += {"raised": 1, "lowered": -1}.get(move, 0)
         p = prev_by.get(_metric_key(s["quote"]))
         rows.append([_e(_metric_key(s["quote"])), move, _q(s["quote"]), _q(p["quote"]) if p else "—"])
@@ -220,7 +227,7 @@ def calls_file(cfg: Settings, days: int = 14) -> tuple[str, int]:
             if s["type"] != "guidance" or s["confidence"] != "High":
                 continue
             move = guidance_move(s["quote"])
-            if move not in ("raised", "lowered"):
+            if move not in ("raised", "lowered") or COST_LINE.search(s["quote"]):
                 continue
             calls.append({"handle": "transcript", "ticker": r["ticker"],
                           "direction": "long" if move == "raised" else "short", "horizon": "structural",

@@ -431,3 +431,11 @@ def test_v4_preview_scorecard_calls(cfg):
     path, n = earnings.calls_file(cfg, days=10000)
     calls = load_json(path)["calls"]
     assert all(c["handle"] == "transcript" and c["direction"] in ("long", "short") for c in calls)
+
+
+def test_guidance_move_precision():
+    from tengine import earnings as E
+    assert E.guidance_move("We expect revenue to grow approximately 75% year-over-year, up from 70%") == "raised"
+    assert E.guidance_move("We continue to expect 5 gigawatts of contracted power by year-end, up from more than 4 gigawatts today.") == "stated"
+    assert E.guidance_move("we expect the transaction to lower our operating margin by up to 100 basis points") == "stated"
+    assert E.guidance_move("We are lowering our full-year revenue outlook to $2 billion") == "lowered"
