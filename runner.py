@@ -140,9 +140,16 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Transcript engine desk on http://127.0.0.1:{PORT} (Ctrl+C to stop)")
-    srv.serve_forever()
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        print(f"The desk is already running on http://127.0.0.1:{PORT}")
+        return
+    print(f"Transcript engine desk on http://127.0.0.1:{PORT}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("desk stopped")
 
 
 if __name__ == "__main__":

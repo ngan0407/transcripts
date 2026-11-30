@@ -1,6 +1,7 @@
 @echo off
-rem Starts the transcript engine desk (http://127.0.0.1:8766). Keep this window open, or install the logon task in RUNBOOK.md.
+rem Starts the transcript engine desk in the background (no window to keep open) and opens it in the browser.
+rem It keeps running until you sign out or restart; run this again after a restart (or install the logon task).
 cd /d "%~dp0"
-title Transcript engine desk
-python runner.py
-pause
+start "" pythonw runner.py
+timeout /t 2 /nobreak >nul
+start "" http://127.0.0.1:8766/
