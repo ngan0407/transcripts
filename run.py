@@ -295,6 +295,11 @@ def cmd_v0(cfg: Settings, a):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):    # live logs on the desk (output goes to a file there)
+        try:
+            stream.reconfigure(line_buffering=True)
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser(description="Transcript engine")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("doctor"); s.add_argument("--android", action="store_true", help="Android emulator check")
