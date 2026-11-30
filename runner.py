@@ -30,7 +30,7 @@ PORT = 8766
 ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
 ALLOWED = {"doctor", "universe", "calendar", "fetch", "inbox", "process", "reparse", "clean", "coverage",
            "report", "deepdive", "v0", "backfill", "quartr-doctor", "quartr-dry-run", "quartr-pull",
-           "audio", "preview", "scorecard", "calls", "pip-install"}
+           "audio", "preview", "scorecard", "calls", "pip-install", "android-doctor", "android-move"}
 LOGS = ROOT / "logs" / "runner"
 RUNS: list[dict] = []
 LOCK = threading.Lock()

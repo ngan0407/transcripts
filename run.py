@@ -41,6 +41,10 @@ def _today() -> str:
 
 
 def cmd_doctor(cfg: Settings, a):
+    if getattr(a, "android", False):
+        from tengine import android
+        android.doctor()
+        return
     print(f"root         {cfg.root}")
     for label, p in (("X folder", cfg.x_root), ("Themes folder", cfg.themes_root)):
         print(f"{label:12} {p} {'[OK]' if p.exists() else '[missing: carry on without it]'}")
@@ -258,6 +262,19 @@ def cmd_calls(cfg: Settings, a):
     print(f"calls file -> {path} ({n} management calls; the X system imports it only if you choose)")
 
 
+def cmd_android_doctor(cfg: Settings, a):
+    from tengine import android
+    android.doctor()
+
+
+def cmd_android_move(cfg: Settings, a):
+    from tengine import android
+    ok = android.move(a.to)
+    print("move done" if ok else "move not done (see above)")
+    if ok:
+        android.doctor()
+
+
 def cmd_v0(cfg: Settings, a):
     uni = _universe(cfg)
     print(f"universe {len(uni['names'])} names; calendar written")
@@ -269,7 +286,9 @@ def cmd_v0(cfg: Settings, a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Transcript engine")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("doctor")
+    s = sub.add_parser("doctor"); s.add_argument("--android", action="store_true", help="Android emulator check")
+    sub.add_parser("android-doctor")
+    s = sub.add_parser("android-move"); s.add_argument("--to", default="E:\\Android")
     s = sub.add_parser("universe"); s.add_argument("--show", type=int, default=60)
     sub.add_parser("calendar")
     for name in ("fetch", "v0"):
@@ -305,7 +324,7 @@ def main(argv=None):
      "inbox": cmd_inbox, "process": cmd_process, "reparse": cmd_reparse, "clean": cmd_clean, "coverage": cmd_coverage, "report": cmd_report,
      "deepdive": cmd_deepdive, "v0": cmd_v0, "backfill": cmd_backfill,
      "quartr-doctor": cmd_quartr_doctor, "quartr-dry-run": cmd_quartr_dry_run, "quartr-pull": cmd_quartr_pull,
-     "audio": cmd_audio, "preview": cmd_preview, "scorecard": cmd_scorecard, "calls": cmd_calls}[a.cmd](cfg, a)
+     "audio": cmd_audio, "android-doctor": cmd_android_doctor, "android-move": cmd_android_move, "preview": cmd_preview, "scorecard": cmd_scorecard, "calls": cmd_calls}[a.cmd](cfg, a)
 
 
 if __name__ == "__main__":
