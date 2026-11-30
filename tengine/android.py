@@ -133,6 +133,31 @@ def doctor(log=print) -> dict:
     return info
 
 
+def stop_adb(log=print):
+    """adb keeps a background server running (started by Android Studio); its exe cannot be removed while it runs."""
+    for exe in filter(None, [shutil.which("adb"), str(Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk" /
+                                                       "platform-tools" / "adb.exe")]):
+        if Path(exe).exists():
+            subprocess.run([exe, "kill-server"], capture_output=True, timeout=30)
+    subprocess.run(["taskkill", "/IM", "adb.exe", "/F"], capture_output=True)
+    log("  stopped the adb background server")
+
+
+def remove_tree(p: Path, log=print):
+    import stat
+    import time
+
+    def onerror(func, path, exc):           # read-only files / a process letting go a moment later
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except OSError:
+            time.sleep(1)
+            func(path)
+    shutil.rmtree(p, onerror=onerror)
+    log(f"  removed old {p}")
+
+
 def _copy_verified(src: Path, dst: Path, log=print):
     n0, b0 = size_of(src)
     log(f"  copying {src} -> {dst} ({gb(b0)}, {n0} files)")
@@ -174,14 +199,16 @@ def move(to: str, log=print) -> bool:
             txt = re.sub(r"(?m)^path=.*$", lambda m: new_path, txt)          # lambdas: Windows paths hold backslashes
             txt = re.sub(r"(?m)^path\.rel=.*$", lambda m: new_rel, txt)
             ini.write_text(txt, encoding="utf-8")
-        shutil.rmtree(avd)
-        log(f"  removed old phones folder {avd}")
+        remove_tree(avd, log)
     _set_user_env("ANDROID_AVD_HOME", str(new_avd))
-    # 2. SDK
+    # 2. SDK (resumable: a finished copy on the target is only cleaned up)
     if sdk and sdk.resolve() != new_sdk.resolve():
-        _copy_verified(sdk, new_sdk, log)
-        shutil.rmtree(sdk)
-        log(f"  removed old SDK {sdk}")
+        if not (new_sdk / "emulator" / "emulator.exe").exists() or size_of(new_sdk)[1] < size_of(sdk)[1]:
+            _copy_verified(sdk, new_sdk, log)
+        else:
+            log(f"  {new_sdk} already holds the full SDK")
+        stop_adb(log)
+        remove_tree(sdk, log)
     if new_sdk.exists():
         _set_user_env("ANDROID_HOME", str(new_sdk))
         _set_user_env("ANDROID_SDK_ROOT", str(new_sdk))
