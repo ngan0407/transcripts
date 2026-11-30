@@ -359,8 +359,13 @@ class App:
         except ImportError as e:
             raise Stop("uiautomator2 not installed: python -m pip install uiautomator2") from e
         self.d = u2.connect(self.conf["device_serial"] or CURRENT["serial"] or None)
-        info = self.d.info
-        set_geometry(info.get("displayWidth", 1080), info.get("displayHeight", 2400), info.get("displaySizeDpX"))
+        size = self.d.shell("wm size").output            # d.info fails on some phones (One UI 8)
+        dens = self.d.shell("wm density").output
+        wh = re.findall(r"(\d+)x(\d+)", size)
+        dn = re.findall(r"(\d+)", dens)
+        w, h = (int(wh[-1][0]), int(wh[-1][1])) if wh else (1080, 2400)
+        dpi = int(dn[-1]) if dn else 420
+        set_geometry(w, h, w / (dpi / 160))
         self.log(f"screen       {GEO['W']}x{GEO['H']}, scale {GEO['k']:.2f}")
         return self.d
 
