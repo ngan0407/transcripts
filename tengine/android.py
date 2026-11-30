@@ -168,6 +168,77 @@ def _copy_verified(src: Path, dst: Path, log=print):
     log(f"  verified {n1} files, {gb(b1)}")
 
 
+OLD_SDKS = [r"C:\Users\{u}\AppData\Local\Android\Sdk"]
+
+
+def fix_avds(log=print) -> int:
+    """Point each phone's settings at the SDK where it now lives (skin, system image) and report what each one holds."""
+    sdk, avd = sdk_path(), avd_home()
+    if not sdk or not avd.exists():
+        log("fix: SDK or phones folder not found")
+        return 0
+    user = os.environ.get("USERNAME", "")
+    olds = [o.format(u=user) for o in OLD_SDKS] + [str(Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk")]
+    olds = sorted({v for o in olds for v in (o, o.replace("\\", "/"), o.replace("\\", "\\\\"))}, key=len, reverse=True)
+    fixed = 0
+    for ini in sorted(avd.glob("*.ini")):
+        top = ini.read_text(encoding="utf-8", errors="replace")
+        log(f"phone {ini.stem}: " + " | ".join(l.strip() for l in top.splitlines() if l.strip()))
+        folder = avd / (ini.stem + ".avd")
+        new_top = re.sub(r"(?m)^path=.*$", lambda m: f"path={folder}", top)
+        if "path=" not in top:
+            new_top = f"path={folder}\n" + new_top
+        if new_top != top:
+            ini.write_text(new_top, encoding="utf-8")
+            log("  fixed path= line")
+        if not folder.exists():
+            log(f"  folder {folder} is MISSING")
+            continue
+        log(f"  files: {', '.join(sorted(p.name for p in folder.iterdir()))}")
+        for name in ("config.ini", "hardware-qemu.ini"):
+            f = folder / name
+            if not f.exists():
+                if name == "config.ini":
+                    log("  config.ini is MISSING")
+                continue
+            txt = f.read_text(encoding="utf-8", errors="replace")
+            new = txt
+            for o in olds:
+                new = re.sub(re.escape(o), lambda m: str(sdk) if "\\" in o else str(sdk).replace("\\", "/"), new, flags=re.I)
+            if name == "config.ini":
+                m = re.search(r"(?m)^skin\.path\s*=\s*(.+)$", new)
+                if m:
+                    sp = m.group(1).strip()
+                    if sp not in ("_no_skin",) and not Path(sp).is_absolute():
+                        cand = sdk / "skins" / sp
+                        sp_new = str(cand) if cand.exists() else "_no_skin"
+                    elif sp != "_no_skin" and not Path(sp).exists():
+                        cand = sdk / "skins" / re.split(r"[\\/]", sp.rstrip("\\/"))[-1]
+                        sp_new = str(cand) if cand.exists() else "_no_skin"
+                    else:
+                        sp_new = sp
+                    if sp_new != sp:
+                        new = new.replace(m.group(0), f"skin.path={sp_new}")
+                        if sp_new == "_no_skin":
+                            new = re.sub(r"(?m)^skin\.name\s*=.*$", "skin.name=1080x2400", new)
+                keys = ("image.sysdir.1", "skin.name", "skin.path", "tag.id", "abi.type", "hw.gpu.mode", "disk.dataPartition.size")
+                for k in keys:
+                    mm = re.search(rf"(?m)^{re.escape(k)}\s*=\s*(.*)$", new)
+                    log(f"  {k} = {mm.group(1).strip() if mm else '(none)'}")
+                sd = re.search(r"(?m)^image\.sysdir\.1\s*=\s*(.*)$", new)
+                if sd:
+                    sysdir = Path(sd.group(1).strip().replace("/", os.sep))
+                    if not sysdir.is_absolute():
+                        sysdir = sdk / sysdir
+                    log(f"  system image {'found' if sysdir.exists() else 'MISSING'}: {sysdir}")
+            if new != txt:
+                f.write_text(new, encoding="utf-8")
+                fixed += 1
+                log(f"  updated {name}")
+    log(f"fix done: {fixed} settings files updated")
+    return fixed
+
+
 def move(to: str, log=print) -> bool:
     target = Path(to.replace("/", os.sep))
     if not target.is_absolute():
