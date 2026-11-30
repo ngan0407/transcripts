@@ -144,7 +144,10 @@ def _copy_verified(src: Path, dst: Path, log=print):
 
 
 def move(to: str, log=print) -> bool:
-    target = Path(to)
+    target = Path(to.replace("/", os.sep))
+    if not target.is_absolute():
+        log(f"target must be a full path like E:/Android (got {to!r})")
+        return False
     busy = running()
     if busy:
         log(f"close these first, then rerun: {', '.join(busy)}")
@@ -166,8 +169,10 @@ def move(to: str, log=print) -> bool:
         _copy_verified(avd, new_avd, log)
         for ini in new_avd.glob("*.ini"):            # each phone's .ini holds the absolute path of its folder
             txt = ini.read_text(encoding="utf-8", errors="replace")
-            txt = re.sub(r"(?m)^path=.*$", f"path={new_avd / (ini.stem + '.avd')}", txt)
-            txt = re.sub(r"(?m)^path\.rel=.*$", f"path.rel=avd\\\\{ini.stem}.avd", txt)
+            new_path = f"path={new_avd / (ini.stem + '.avd')}"
+            new_rel = f"path.rel=avd\\{ini.stem}.avd"
+            txt = re.sub(r"(?m)^path=.*$", lambda m: new_path, txt)          # lambdas: Windows paths hold backslashes
+            txt = re.sub(r"(?m)^path\.rel=.*$", lambda m: new_rel, txt)
             ini.write_text(txt, encoding="utf-8")
         shutil.rmtree(avd)
         log(f"  removed old phones folder {avd}")

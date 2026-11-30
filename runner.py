@@ -37,7 +37,7 @@ LOCK = threading.Lock()
 
 
 def _argv(cmd: str) -> list[str]:
-    parts = shlex.split(cmd, posix=True)
+    parts = shlex.split(cmd.replace("\\", "\\\\"), posix=True)   # keep Windows backslashes (E:\\Android)
     if not parts or parts[0] not in ALLOWED:
         raise ValueError(f"not allowed: {parts[0] if parts else '(empty)'}; allowed: {', '.join(sorted(ALLOWED))}")
     if any(p in ("&", "|", ">", "<", "&&", "||") for p in parts):
