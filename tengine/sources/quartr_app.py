@@ -178,6 +178,19 @@ def _iso(s: str) -> str:
     return ""
 
 
+GEO = {"k": 1.0, "W": 1080, "H": 2400}     # screen geometry; offsets were measured on a 1080x2400, 2.625x screen
+
+
+def g(v: float) -> float:
+    """Pixels measured on the reference screen -> pixels on this device (scaled by display density)."""
+    return v * GEO["k"]
+
+
+def set_geometry(width: int, height: int, width_dp: float | None = None):
+    GEO["W"], GEO["H"] = int(width), int(height)
+    GEO["k"] = (width / width_dp / 2.625) if width_dp else width / 1080
+
+
 MON = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
 ROW_DATE = re.compile(rf"^(\d{{1,2}}) ({MON})[a-z]*\.?(?:,? (\d{{4}}))?$")
 NOT_TITLE = {"transcript", "slides", "report", "play", "menu", "audio"}
@@ -199,9 +212,9 @@ def parse_event_rows(nodes: list[Node], today: date | None = None) -> list[dict]
     A row is a wide clickable box; its labels give title, day-month (year from the section header) and the
     'Transcript' marker; the row's 'Menu' button opens Add to queue / Transcript / Slides / Report."""
     today = today or date.today()
-    rows = [n for n in nodes if n.clickable and n.bounds[2] - n.bounds[0] > 900 and 90 <= n.bounds[3] - n.bounds[1] <= 200
-            and 420 <= n.bounds[1] < 2020]          # rows under the sticky company header are skipped
-    years = [(n.bounds[1], int(n.label)) for n in nodes if re.fullmatch(r"20\d\d", n.label or "") and n.bounds[0] < 120]
+    rows = [n for n in nodes if n.clickable and n.bounds[2] - n.bounds[0] > GEO["W"] - g(180)
+            and g(90) <= n.bounds[3] - n.bounds[1] <= g(200) and g(420) <= n.bounds[1] < GEO["H"] - g(380)]          # rows under the sticky company header are skipped
+    years = [(n.bounds[1], int(n.label)) for n in nodes if re.fullmatch(r"20\d\d", n.label or "") and n.bounds[0] < g(120)]
     out = []
     for r in rows:
         x0, y0, x1, y1 = r.bounds
@@ -209,7 +222,7 @@ def parse_event_rows(nodes: list[Node], today: date | None = None) -> list[dict]
                   and y0 <= n.bounds[1] < y1]
         labels = [n.label for n in inside if n.label]
         menu = next((n for n in inside if n.label == "Menu"), None)
-        labels_left = [n.label for n in inside if n.label and n.bounds[0] < 420]
+        labels_left = [n.label for n in inside if n.label and n.bounds[0] < g(420)]
         title = next((l for l in labels_left if l.lower() not in NOT_TITLE and not ROW_DATE.match(l)
                       and not re.fullmatch(r"\d{1,2}:\d{2}\s*[AP]M", l)), "")
         dl = next((ROW_DATE.match(l) for l in labels if ROW_DATE.match(l)), None)
@@ -226,18 +239,19 @@ def parse_event_rows(nodes: list[Node], today: date | None = None) -> list[dict]
     return out
 
 
-def parse_cards(nodes: list[Node], bottom: int = 2020) -> list[dict]:
+def parse_cards(nodes: list[Node], bottom: int | None = None) -> list[dict]:
     """Transcript screen -> [{speaker, role, text}] for the paragraphs on screen. Each paragraph is one text node
     (full text even when clipped); the name and role lines sit just above it, indented further right."""
-    cards = [n for n in nodes if n.clickable and 40 <= n.bounds[0] <= 90 and n.bounds[2] - n.bounds[0] > 900]
-    paras = [n for n in nodes if n.text and 80 <= n.bounds[0] <= 140 and n.bounds[2] - n.bounds[0] > 500
+    bottom = bottom or GEO["H"] - g(380)
+    cards = [n for n in nodes if n.clickable and g(40) <= n.bounds[0] <= g(90) and n.bounds[2] - n.bounds[0] > GEO["W"] - g(180)]
+    paras = [n for n in nodes if n.text and g(80) <= n.bounds[0] <= g(140) and n.bounds[2] - n.bounds[0] > g(500)
              and n.bounds[1] < bottom]
-    heads = [n for n in nodes if n.text and 180 <= n.bounds[0] <= 240 and n.bounds[2] - n.bounds[0] < 700]
+    heads = [n for n in nodes if n.text and g(180) <= n.bounds[0] <= g(240) and n.bounds[2] - n.bounds[0] < g(700)]
     out = []
     for p in paras:
         box = min((c for c in cards if c.bounds[1] <= p.bounds[1] < c.bounds[3]),
                   key=lambda c: c.bounds[3] - c.bounds[1], default=None)
-        lo, hi = (box.bounds[1], p.bounds[1]) if box else (p.bounds[1] - 160, p.bounds[1])
+        lo, hi = (box.bounds[1], p.bounds[1]) if box else (p.bounds[1] - g(160), p.bounds[1])
         hs = [h.text.strip() for h in heads if lo <= h.bounds[1] < hi]
         if len(hs) >= 2:
             name, role = hs[0], hs[1]
@@ -345,6 +359,9 @@ class App:
         except ImportError as e:
             raise Stop("uiautomator2 not installed: python -m pip install uiautomator2") from e
         self.d = u2.connect(self.conf["device_serial"] or CURRENT["serial"] or None)
+        info = self.d.info
+        set_geometry(info.get("displayWidth", 1080), info.get("displayHeight", 2400), info.get("displaySizeDpX"))
+        self.log(f"screen       {GEO['W']}x{GEO['H']}, scale {GEO['k']:.2f}")
         return self.d
 
     def pause(self, key: str = "pause_s"):
@@ -385,26 +402,29 @@ class App:
             self.pause()
 
     def open(self):
+        if any(n.label == "Lock screen" or "aodservice" in n.rid for n in self.dump()):
+            raise Stop("stopped: the phone is locked; unlock it (and keep it unlocked during the pull), then rerun")
         pkg = self.conf["package"]
         if not pkg:
             raise Stop("config/quartr.json has no package: run `python run.py quartr-doctor` first")
         self.d.app_start(pkg, stop=True)        # fresh start = known screen (Home)
-        return self.wait_for(lambda ns: any(n.label == "Explore" and n.bounds[1] > 2100 for n in ns), "home", 15, 1.0)
+        return self.wait_for(lambda ns: any(n.label == "Explore" and n.bounds[1] > GEO["H"] - g(300) for n in ns), "home", 15, 1.0)
 
     def open_company(self, ticker: str, company: str = "") -> list[Node]:
         nodes = self.open()
-        tab = next(n for n in nodes if n.label == "Explore" and n.bounds[1] > 2100)
+        tab = next(n for n in nodes if n.label == "Explore" and n.bounds[1] > GEO["H"] - g(300))
         self.click(tab.center, False)
         sel = self.conf["selectors"]["search"]
         nodes = self.wait_for(lambda ns: find(ns, sel) is not None, "explore")
         self.click(find(nodes, sel).center, False)
         time.sleep(0.8)
         type_text(self.d, ticker)
-        nodes = self.wait_for(lambda ns: any(n.label == "Companies" and n.bounds[1] < 500 for n in ns), "search")
-        self.click(next(n for n in nodes if n.label == "Companies" and n.bounds[1] < 500).center, False)
+        nodes = self.wait_for(lambda ns: any(n.label == "Companies" and n.bounds[1] < g(500) for n in ns), "search")
+        self.click(next(n for n in nodes if n.label == "Companies" and n.bounds[1] < g(500)).center, False)
         time.sleep(1.2)
         nodes = self.dump()
-        rows = [n for n in nodes if n.clickable and n.bounds[2] - n.bounds[0] > 900 and 450 <= n.bounds[1] < 1500]
+        rows = [n for n in nodes if n.clickable and n.bounds[2] - n.bounds[0] > GEO["W"] - g(180)
+                and g(450) <= n.bounds[1] < g(1500)]
         hit = None
         for r in rows:
             inside = [n.label for n in nodes if n.label and r.bounds[1] <= n.bounds[1] < r.bounds[3]]
@@ -415,9 +435,9 @@ class App:
         if not hit:
             self.read(f"search_{ticker}")
             raise Stop(f"{ticker}: not in Quartr's company results")
-        self.click((hit.bounds[0] + 300, (hit.bounds[1] + hit.bounds[3]) // 2), False)
-        nodes = self.wait_for(lambda ns: any(n.label == "Events" and n.bounds[1] < 900 for n in ns), f"company_{ticker}")
-        self.click(next(n for n in nodes if n.label == "Events" and n.bounds[1] < 900).center, False)
+        self.click((hit.bounds[0] + int(g(300)), (hit.bounds[1] + hit.bounds[3]) // 2), False)
+        nodes = self.wait_for(lambda ns: any(n.label == "Events" and n.bounds[1] < g(900) for n in ns), f"company_{ticker}")
+        self.click(next(n for n in nodes if n.label == "Events" and n.bounds[1] < g(900)).center, False)
         return self.wait_for(lambda ns: bool(parse_event_rows(ns)), f"events_{ticker}", 10, 0.8)
 
     def event_list(self, nodes: list[Node], want: int, since: str = "") -> list[dict]:
@@ -453,8 +473,8 @@ class App:
         if not row:
             raise Stop(f"{ev['title']}: row not found again")
         self.click(row["menu"], False)
-        nodes = self.wait_for(lambda ns: any(n.label == "Transcript" and n.bounds[0] > 450 for n in ns), "menu", 6, 0.5)
-        self.click(next(n for n in nodes if n.label == "Transcript" and n.bounds[0] > 450).center, False)
+        nodes = self.wait_for(lambda ns: any(n.label == "Transcript" and n.bounds[0] > g(450) for n in ns), "menu", 6, 0.5)
+        self.click(next(n for n in nodes if n.label == "Transcript" and n.bounds[0] > g(450)).center, False)
         self.wait_for(lambda ns: any(n.label == "Transcript settings" for n in ns), "transcript", 10, 0.8)
         sp = self.conf["scroll_pause_s"]
         # text renders after the first scroll; then go to the top (the app may open at the audio position)
