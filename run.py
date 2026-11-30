@@ -13,6 +13,10 @@
   python run.py report [--date D] [--days 7]   PDF + JSON -> reports/<date>_transcripts.pdf
   python run.py deepdive <slug> [--stage search|quotes|rank|all]
                                             theme dossier -> reports/deepdive/<date>_<slug>.pdf + .json
+  python run.py backfill [--tickers ..]     v2: previous call + results filing per name (drift base)
+  python run.py quartr-doctor | quartr-dry-run --ticker T | quartr-pull --tickers .. / --deepdive slug   (v1b)
+  python run.py audio --source URL|file --ticker T --event-type conference --title .. --date D   (v3, Groq)
+  python run.py preview | scorecard | calls [--tickers ..]   (v4)
   python run.py v0 [--top 10]               universe + calendar + inbox + fetch + coverage in one go
 Laptop: fetch, v0 and deepdive search/quotes need internet. Everything else runs offline.
 """
@@ -175,6 +179,85 @@ def cmd_deepdive(cfg: Settings, a):
         print(f"dossier -> {jp}\n          {pp}")
 
 
+def cmd_backfill(cfg: Settings, a):
+    """v2: fetch the previous call / results filing too (n=2) so drift and metrics added/dropped have a base."""
+    names = _names(cfg, a)
+    print(f"backfilling {len(names)} names (latest {a.n} events per source)")
+    fetch.run(cfg, names, n=a.n, sources=("fool", "sec"), process=process)
+    cmd_process(cfg, a)
+
+
+def _quartr_wanted(cfg: Settings, a) -> list[dict]:
+    if a.deepdive:
+        dossiers = sorted((cfg.reports / "deepdive").glob(f"*_{a.deepdive}.json"))
+        if not dossiers:
+            raise SystemExit(f"no dossier for {a.deepdive}: run deepdive first")
+        d = load_json(dossiers[-1])
+        have_call = {r["ticker"] for r in T.index(cfg) if r["source_kind"] in ("web_transcript", "quartr_app")}
+        out = []
+        for cls in ("hidden", "obvious", "at_risk"):
+            for c in [c for c in d["companies"] if c["class"] == cls][: a.per_class]:
+                if c["ticker"] and c["ticker"] not in have_call and not c["ticker"].startswith("CIK"):
+                    out.append({"ticker": c["ticker"], "company": c["company"], "max_events": 2})
+        req = deepdive.request(cfg, a.deepdive)
+        found = {c["ticker"] for c in d["companies"]}
+        for grp in req.get("candidates", {}).values():
+            for tk in grp:
+                if tk.upper() not in found and tk.upper() not in have_call:
+                    out.append({"ticker": tk.upper(), "company": "", "max_events": 2})
+        return out
+    secm = U.sec_map(cfg)
+    return [{"ticker": t.strip().upper(), "company": (secm.get(t.strip().upper()) or {}).get("title", ""),
+             "max_events": a.n} for t in a.tickers.split(",") if t.strip()]
+
+
+def cmd_quartr_doctor(cfg: Settings, a):
+    from tengine.sources import quartr_app
+    print("ready" if quartr_app.doctor(cfg) else "not ready (see the lines above)")
+
+
+def cmd_quartr_dry_run(cfg: Settings, a):
+    from tengine.sources import quartr_app
+    secm = U.sec_map(cfg)
+    tk = a.ticker.upper()
+    done = quartr_app.pull(cfg, [{"ticker": tk, "company": (secm.get(tk) or {}).get("title", "")}], dry_run=True)
+    print(f"dry run read {len(done)} transcript(s): {done}")
+
+
+def cmd_quartr_pull(cfg: Settings, a):
+    from tengine.sources import quartr_app
+    wanted = _quartr_wanted(cfg, a)
+    print(f"Quartr pull for {len(wanted)} names: {', '.join(w['ticker'] for w in wanted)}")
+    done = quartr_app.pull(cfg, wanted, process=process)
+    print(f"pulled {len(done)} transcripts")
+
+
+def cmd_audio(cfg: Settings, a):
+    from tengine import audio
+    tr = audio.run(cfg, a.source, a.ticker, a.event_type, a.title, a.date, a.company, a.speaker)
+    sigs, extra = process(cfg, tr)
+    p = T.save(cfg, tr, sigs, extra)
+    print(f"saved {p} ({len(tr['turns'])} paragraphs, {len(sigs)} signals)")
+
+
+def cmd_preview(cfg: Settings, a):
+    from tengine import earnings
+    out = earnings.previews(cfg, [t for t in a.tickers.split(",") if t] or None, a.days)
+    print("\n".join(f"preview -> {p}" for p in out) or "no upcoming events with stored transcripts")
+
+
+def cmd_scorecard(cfg: Settings, a):
+    from tengine import earnings
+    out = earnings.scorecards(cfg, [t for t in a.tickers.split(",") if t] or None, a.days)
+    print("\n".join(f"scorecard -> {p}" for p in out) or "no recent events")
+
+
+def cmd_calls(cfg: Settings, a):
+    from tengine import earnings
+    path, n = earnings.calls_file(cfg, a.days)
+    print(f"calls file -> {path} ({n} management calls; the X system imports it only if you choose)")
+
+
 def cmd_v0(cfg: Settings, a):
     uni = _universe(cfg)
     print(f"universe {len(uni['names'])} names; calendar written")
@@ -195,6 +278,19 @@ def main(argv=None):
         s.add_argument("--top", type=int, default=10)
         s.add_argument("--n", type=int, default=1)
         s.add_argument("--sources", default="fool,sec,ir,yahoo")
+    s = sub.add_parser("backfill"); s.add_argument("--tickers", default=""); s.add_argument("--top", type=int, default=10)
+    s.add_argument("--n", type=int, default=2)
+    sub.add_parser("quartr-doctor")
+    s = sub.add_parser("quartr-dry-run"); s.add_argument("--ticker", default="NVDA")
+    s = sub.add_parser("quartr-pull"); s.add_argument("--tickers", default=""); s.add_argument("--deepdive", default="")
+    s.add_argument("--n", type=int, default=1); s.add_argument("--per-class", type=int, default=12)
+    s = sub.add_parser("audio"); s.add_argument("--source", required=True); s.add_argument("--ticker", required=True)
+    s.add_argument("--event-type", default="conference",
+                   choices=["earnings", "conference", "fireside", "investor_day", "interview", "podcast", "testimony"])
+    s.add_argument("--title", required=True); s.add_argument("--date", required=True)
+    s.add_argument("--company", default=""); s.add_argument("--speaker", default="")
+    for name, d in (("preview", 14), ("scorecard", 7), ("calls", 14)):
+        s = sub.add_parser(name); s.add_argument("--tickers", default=""); s.add_argument("--days", type=int, default=d)
     sub.add_parser("inbox")
     sub.add_parser("process")
     sub.add_parser("reparse")
@@ -207,7 +303,9 @@ def main(argv=None):
     cfg = Settings.load()
     {"doctor": cmd_doctor, "universe": cmd_universe, "calendar": cmd_calendar, "fetch": cmd_fetch,
      "inbox": cmd_inbox, "process": cmd_process, "reparse": cmd_reparse, "clean": cmd_clean, "coverage": cmd_coverage, "report": cmd_report,
-     "deepdive": cmd_deepdive, "v0": cmd_v0}[a.cmd](cfg, a)
+     "deepdive": cmd_deepdive, "v0": cmd_v0, "backfill": cmd_backfill,
+     "quartr-doctor": cmd_quartr_doctor, "quartr-dry-run": cmd_quartr_dry_run, "quartr-pull": cmd_quartr_pull,
+     "audio": cmd_audio, "preview": cmd_preview, "scorecard": cmd_scorecard, "calls": cmd_calls}[a.cmd](cfg, a)
 
 
 if __name__ == "__main__":

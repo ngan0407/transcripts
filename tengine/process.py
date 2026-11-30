@@ -20,7 +20,7 @@ def ctx(cfg: Settings) -> Context:
 def family(tr: dict) -> str:
     """Events compare only within the same kind of source (a call vs a call, a press release vs a press release)."""
     kind = tr.get("source_kind", "")
-    if kind in ("web_transcript", "user_provided", "audio_transcribed"):
+    if kind in ("web_transcript", "quartr_app", "user_provided", "audio_transcribed"):
         return "call"
     return f"{kind}:{tr.get('exhibit_kind', '')}"
 

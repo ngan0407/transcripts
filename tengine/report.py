@@ -41,7 +41,7 @@ def _myt(iso: str) -> str:
 def pick_signals(r: dict) -> list[dict]:
     """A readable mix per event: calls up to 7 signals, documents up to 3; Low only if nothing else;
     at most 3 guidance lines, then supply/demand, evasions, drift, themes."""
-    cap = 7 if r["source_kind"] in ("web_transcript", "user_provided", "audio_transcribed") else 3
+    cap = 7 if r["source_kind"] in ("web_transcript", "quartr_app", "user_provided", "audio_transcribed") else 3
     sigs = [s for s in r.get("signals", []) if s["confidence"] != "Low"] or r.get("signals", [])[:2]
     order = {"evasion": 0, "drift": 1, "supply_demand": 2, "guidance": 3, "theme": 4, "metric_change": 5}
     out, per = [], {}

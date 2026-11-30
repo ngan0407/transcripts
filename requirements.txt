@@ -3,3 +3,5 @@ pytest>=8
 pypdf>=4        # PDF transcripts (inbox, IR PDFs)
 reportlab>=4    # PDF reports
 certifi        # current CA bundle for TLS (verification stays on)
+uiautomator2   # Quartr app on the emulator (v1b; laptop only)
+imageio-ffmpeg # audio conversion for Groq transcription (v3)

@@ -15,7 +15,7 @@ from pathlib import Path
 from .config import Settings, load_json, save_json
 
 EVENT_TYPES = ("earnings", "conference", "fireside", "investor_day", "interview", "podcast", "testimony")
-SOURCE_KINDS = ("ir", "sec_8k", "sec_filing", "web_transcript", "audio_transcribed", "user_provided")
+SOURCE_KINDS = ("ir", "sec_8k", "sec_filing", "web_transcript", "quartr_app", "audio_transcribed", "user_provided")
 
 EXEC_ROLE = re.compile(r"chief|ceo|cfo|coo|cto|president|chair|founder|officer|vice president|\bvp\b|head of|"
                        r"treasurer|controller|director|general manager|investor relations|executive", re.I)

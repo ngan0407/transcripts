@@ -347,3 +347,87 @@ def test_pdf_cell_survives_control_characters(tmp_path):
     rep = {"title": "t", "sections": [{"heading": "h", "blocks": [
         {"type": "table", "columns": ["a"], "rows": [["bad\x00Stext \x07 'quote' +5%"]]}]}]}
     assert render(rep, tmp_path / "x.pdf").exists()
+
+
+def test_runner_allows_only_engine_commands():
+    import runner
+    argv = runner._argv("fetch --tickers NVDA,MU")
+    assert argv[1:] == ["run.py", "fetch", "--tickers", "NVDA,MU"]
+    for bad in ["del /q *", "fetch & del x", "python evil.py", ""]:
+        with pytest.raises(ValueError):
+            runner._argv(bad)
+
+
+def test_runner_http_origin_check(tmp_path):
+    import threading, urllib.request, urllib.error, runner
+    from http.server import ThreadingHTTPServer
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), runner.Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status").read())
+        assert "runs" in st
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/run", data=b'{"cmd":"doctor"}', method="POST",
+                                     headers={"Origin": "https://evil.example", "Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        assert e.value.code == 403
+    finally:
+        srv.shutdown()
+
+
+def test_quartr_dump_events_and_merge():
+    from tengine.sources import quartr_app as Q
+    nodes = Q.parse_dump((FX / "quartr_dump.xml").read_text())
+    assert Q.find(nodes, ["search"]).rid == "app:id/search_bar"
+    lines = Q.screen_text(nodes)
+    evs = Q.parse_events(lines)
+    assert [(e["title"], e["date"], e["event_type"]) for e in evs] == [
+        ("Q3 2026 Earnings Call", "2026-11-09", "earnings"), ("Morgan Stanley TMT Conference", "2026-03-04", "conference")]
+    sel = Q.DEFAULTS["selectors"]
+    assert Q.is_blocked(["Welcome back", "Log in", "Continue with Google"], sel) == "login"
+    assert Q.is_blocked(lines, sel) is None
+    p1 = ["Abel Avellan -- CEO", "We are on track.", "Revenue was $42 million in the quarter, ahead of plan."]
+    p2 = ["We are on track.", "Revenue was $42 million in the quarter, ahead of plan.", "Andrew Johnson -- CFO", "Capex was $310m."]
+    p3 = ["Andrew Johnson -- CFO", "Capex was $310m.", "Operator: Our first question comes from Jane Doe with Big Bank."]
+    merged = Q.merge_pages([p1, p2, p3])
+    assert merged == p1 + ["Andrew Johnson -- CFO", "Capex was $310m.",
+                           "Operator: Our first question comes from Jane Doe with Big Bank."]
+    tr = Q.to_transcript("ASTS", "AST SpaceMobile", {"title": "Q3 2026 Earnings Call", "date": "2026-11-09",
+                                                      "event_type": "earnings"}, merged)
+    assert tr["source_kind"] == "quartr_app" and tr["turns"][0]["speaker"] == "Abel Avellan"
+    assert tr["source_kind"] in T.SOURCE_KINDS
+
+
+def test_audio_helpers(tmp_path, cfg):
+    from tengine import audio
+    with pytest.raises(audio.NoKey):
+        audio.groq_key(cfg)
+    (cfg.root / "api_key.env").write_text("GROQ_API_KEY=gsk_test\n")
+    assert audio.groq_key(cfg) == "gsk_test"
+    segs = [{"start": 0, "end": 4, "text": " Thanks for joining."}, {"start": 4.2, "end": 8, "text": " Demand is strong."},
+            {"start": 12, "end": 15, "text": " Next topic."}]
+    assert audio.paragraphs(segs) == ["Thanks for joining. Demand is strong.", "Next topic."]
+    f = tmp_path / "a.mp3"; f.write_bytes(b"ID3")
+    body, ctype = audio.multipart({"model": "m"}, "file", f)
+    assert ctype.startswith("multipart/form-data; boundary=") and b'name="model"' in body and b"ID3" in body
+
+
+def test_v4_preview_scorecard_calls(cfg):
+    pytest.importorskip("reportlab")
+    from tengine import earnings
+    assert earnings.guidance_move("We now expect revenue of $3.0 to $3.2 billion compared with our previous range") == "lowered"
+    assert earnings.guidance_move("we're raising our FY '27 net new ARR guidance by 790 basis points") == "raised"
+    assert earnings.guidance_move("We remain on target for our full year revenue guidance") == "reaffirmed"
+    tr = _asts(cfg)
+    sigs, extra = process(cfg, tr)
+    T.save(cfg, tr, sigs, extra)
+    out = earnings.previews(cfg, ["ASTS"])
+    assert out and out[0].exists()
+    rep = load_json(out[0].with_suffix(".json"))
+    assert rep["sections"][1]["blocks"][0]["rows"][0][0] == "Jin"          # open X call shown
+    sc = earnings.scorecards(cfg, ["ASTS"])
+    assert sc and sc[0].exists()
+    path, n = earnings.calls_file(cfg, days=10000)
+    calls = load_json(path)["calls"]
+    assert all(c["handle"] == "transcript" and c["direction"] in ("long", "short") for c in calls)
