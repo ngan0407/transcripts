@@ -346,4 +346,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as e:                     # readable one-line stops for known device problems
+        if type(e).__name__ == "Stop":
+            print(f"STOP: {e}")
+            sys.exit(2)
+        raise

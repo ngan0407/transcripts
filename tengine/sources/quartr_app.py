@@ -581,7 +581,8 @@ class Emulator:
             self._stay_awake(True)
             return self
         if self.conf["use_phone"]:
-            raise Stop("phone not connected: plug it in by USB, unlock it and accept 'Allow USB debugging'")
+            raise Stop("phone not found: on the phone turn on Developer options > Wireless debugging (same Wi-Fi as the "
+                       "laptop) and unlock it, or plug it in by USB")
         if not self.conf["auto_start"]:
             raise Stop("no phone running and auto_start is off: start Pixel 7 in Android Studio")
         sdk = _sdk()
