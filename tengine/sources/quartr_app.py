@@ -510,6 +510,16 @@ def adb_path() -> str | None:
     return None
 
 
+def wifi_connect(adb: str, log=print) -> list[str]:
+    """Reconnect a phone paired for wireless debugging: its port changes each time, so find it via mDNS."""
+    out = subprocess.run([adb, "mdns", "services"], capture_output=True, text=True, timeout=30).stdout
+    found = re.findall(r"_adb-tls-connect\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+:\d+)", out)
+    for addr in found:
+        r = subprocess.run([adb, "connect", addr], capture_output=True, text=True, timeout=30)
+        log(f"wifi         {r.stdout.strip() or r.stderr.strip()}")
+    return found
+
+
 def devices(adb: str) -> list[str]:
     out = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=30).stdout
     return [l.split()[0] for l in out.splitlines()[1:] if len(l.split()) >= 2 and l.split()[-1] == "device"]
@@ -535,6 +545,9 @@ class Emulator:
         devs = devices(self.adb)
         if self.conf["use_phone"]:
             devs = [d for d in devs if not d.startswith("emulator-")]
+            if not devs and wifi_connect(self.adb, self.log):
+                time.sleep(2)
+                devs = [d for d in devices(self.adb) if not d.startswith("emulator-")]
         if devs:
             self.serial = self.conf["device_serial"] or devs[0]
             CURRENT["serial"] = self.serial
@@ -575,7 +588,8 @@ class Emulator:
 
     def _stay_awake(self, on: bool):
         if self.serial and not self.serial.startswith("emulator-"):
-            subprocess.run([self.adb, "-s", self.serial, "shell", "svc", "power", "stayon", "usb" if on else "false"],
+            mode = ("usb" if ":" not in self.serial else "true") if on else "false"
+            subprocess.run([self.adb, "-s", self.serial, "shell", "svc", "power", "stayon", mode],
                            capture_output=True, timeout=30)
             if on:
                 subprocess.run([self.adb, "-s", self.serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"],
@@ -668,7 +682,10 @@ def doctor(cfg: Settings, log=print) -> bool:
     if not adb:
         return False
     devs = devices(adb)
-    log(f"devices      {devs or '[none] start Pixel 7 (quartr-pull starts it by itself)'}")
+    if settings(cfg)["use_phone"] and not [d for d in devs if not d.startswith("emulator-")]:
+        wifi_connect(adb, log)
+        devs = devices(adb)
+    log(f"devices      {devs or '[none] connect your phone (USB, or wireless debugging after pairing)'}")
     if not devs:
         return False
     conf = settings(cfg)
