@@ -250,6 +250,7 @@ _DOC_JUNK = re.compile(r"(?:(?<=\s)|^)(?:EX-\d+(?:\.\d+)?|[\w\-]+\.html?|Exhibit
 
 def clean_doc_text(text: str) -> str:
     """Drop EDGAR wrapper debris ('EX-99.1 3 ex99-1.htm Exhibit 99.1') that sits before the real text."""
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", text)
     text = re.sub(r"\s+", " ", text)
     head, rest = text[:400], text[400:]
     return (_DOC_JUNK.sub(" ", head) + rest).strip()

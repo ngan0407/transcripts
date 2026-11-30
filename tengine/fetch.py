@@ -101,6 +101,10 @@ def run(cfg: Settings, names: list[dict], n: int = 1, sources=("fool", "sec", "i
                                                              "shareholder_letter")]
                 for d in text_docs[:n]:
                     tr = _ir_record(cfg, tk, company, d, st["last_results"].get(tk))
+                    dup = duplicate_call(cfg, tr)
+                    if dup:
+                        r.setdefault("skipped", []).append(f"{d['kind']} duplicates {dup}")
+                        continue
                     r["fetched"].append(_save(cfg, tr, process))
             except Exception as e:  # noqa: BLE001
                 r["error"] = _err(e)
@@ -115,8 +119,41 @@ def run(cfg: Settings, names: list[dict], n: int = 1, sources=("fool", "sec", "i
                 r["error"] = _err(e)
             log(f"  {tk:6} yahoo {r['available']:>3} listed ({r['supplier'] or '?'}){'  ERROR ' + r['error'] if r['error'] else ''}")
     save_json(cfg.data / "state.json", st)
-    save_json(cfg.data / "coverage" / f"{today.isoformat()}.json", cov)
-    return cov
+    # merge into the day's coverage file: a partial rerun (one source, two names) must not wipe the rest
+    path = cfg.data / "coverage" / f"{today.isoformat()}.json"
+    day = load_json(path, {"as_of": today.isoformat(), "names": {}}) or {"as_of": today.isoformat(), "names": {}}
+    for tk, row in cov["names"].items():
+        day["names"].setdefault(tk, {}).update(row)
+    save_json(path, day)
+    return day
+
+
+def duplicate_call(cfg: Settings, tr: dict) -> str | None:
+    """An IR call transcript of an event we already hold as a Motley Fool call (same ticker, within 3 days)
+    would double-count every signal for the readers of data/transcripts: keep one."""
+    if tr.get("source_kind") != "ir" or "transcript" not in tr.get("title", "").lower():
+        return None
+    for rec in T.index(cfg):
+        if (rec["ticker"] == tr["ticker"] and rec["source_kind"] == "web_transcript"
+                and abs((date.fromisoformat(rec["date"]) - date.fromisoformat(tr["date"])).days) <= 3):
+            return Path(rec["_path"]).name
+    return None
+
+
+def clean(cfg: Settings, log=print) -> int:
+    """Remove broken or duplicate records (binary text from an unread PDF; IR transcripts that duplicate a call)."""
+    n = 0
+    for rec in T.index(cfg):
+        txt = cfg.root / rec["text_path"].replace("\\", "/")
+        head = txt.read_text(encoding="utf-8", errors="replace")[:3000] if txt.exists() else ""
+        why = "binary text (unread PDF)" if "%PDF-" in head else duplicate_call(cfg, rec)
+        if not why:
+            continue
+        for p in (Path(rec["_path"]), txt, T.turns_path(cfg, rec), cfg.data / "meta" / rec["ticker"] / f"{T.stem(rec)}.json"):
+            p.unlink(missing_ok=True)
+        n += 1
+        log(f"  removed {Path(rec['_path']).name}: {why if why.startswith('binary') else 'duplicates ' + why}")
+    return n
 
 
 def _ir_record(cfg: Settings, tk: str, company: str, d: dict, last_results: str | None = None) -> dict:

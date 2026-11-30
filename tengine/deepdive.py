@@ -32,7 +32,15 @@ SPECIFIC = re.compile(r"(\$\s?\d[\d,.]*\s?(million|billion)?|\d[\d,.]*\s?%|sold 
 BOILER = re.compile(r"(could|may|might) (be )?(adversely|materially|negatively)|risk factors?|no assurance|"
                     r"forward-looking|we cannot (assure|guarantee)|risks? (relating|related) to|uncertaint|"
                     r"\((?:[ivx]{1,5})\)|could (expose|render|result)|may (render|become obsolete)", re.I)
-SHELL = re.compile(r"\b(acquisition corp|acquisition co\b|capital corp|spac|blank check|fund|trust|etf)\b", re.I)
+SHELL = re.compile(r"\b(acquisition|capital corp|spac|blank check|fund|trust|etf)\b", re.I)
+
+
+def readable(q: str) -> bool:
+    """Drop quotes made of binary debris (PDFs embedded in filings): too few plain letters."""
+    if not q:
+        return False
+    plain = sum(1 for ch in q if ch.isascii() and (ch.isalnum() or ch in " .,;:%$()-'\"/"))
+    return plain / len(q) > 0.85 and "\ufffd" not in q
 REVENUE_LINK = re.compile(r"(\$\s?\d[\d,.]*\s?(million|billion)|\d[\d,.]*\s?%)[^.]{0,80}(revenue|sales|bookings|orders?|"
                           r"backlog|pipeline|contract)|(revenue|sales|bookings|orders?|backlog|pipeline|contract)[^.]{0,80}"
                           r"(\$\s?\d[\d,.]*\s?(million|billion)|\d[\d,.]*\s?%)", re.I)
@@ -265,6 +273,7 @@ def rank(cfg: Settings, req: dict, today: date | None = None) -> dict:
         e["n_hits"] += 1
     risk_set = set(req.get("risk_terms", [])) | {req.get("risk_query", "quantum")}
     for d in qdocs:
+        d["quotes"] = [q for q in d.get("quotes", []) if readable(q)]
         tk = (d.get("ticker") or (cik_to_tk.get(d["cik"], ("", {}))[0])).upper()
         e = entry(tk or f"CIK{d['cik']}", d["company"], tk, d["cik"])
         e["docs"].append(d)
@@ -287,7 +296,10 @@ def rank(cfg: Settings, req: dict, today: date | None = None) -> dict:
         all_q += [(h["quote"], h["date"], h["source_kind"], h["url"]) for h in e["tr_hits"]]
         all_q.sort(key=lambda x: x[1], reverse=True)
         all_q.sort(key=lambda x: 0 if (SPECIFIC.search(x[0]) and not BOILER.search(x[0])) else 1)
-        if tk in {t.upper() for t in cands.get("at_risk", [])} or (e["risk_terms"] and not e["terms"]):
+        ben_terms = [t.lower() for t in req["search_terms"]]
+        ben_specific = [q for q in all_q if SPECIFIC.search(q[0]) and not BOILER.search(q[0])
+                        and any(t in q[0].lower() for t in ben_terms)]
+        if tk in {t.upper() for t in cands.get("at_risk", [])} or (e["risk_terms"] and not ben_specific):
             cls = "at_risk"
         elif SHELL.search(e["company"] or ""):
             cls = "passing"     # SPAC / fund / trust: a shell talking about its merger target, not an operator
@@ -295,6 +307,9 @@ def rank(cfg: Settings, req: dict, today: date | None = None) -> dict:
             cls = "obvious"
         else:
             cls = "hidden"
+        if cls == "at_risk":   # show the company's own words on the risk first (e.g. its quantum risk factor)
+            rq = req.get("risk_query", "quantum").lower()
+            all_q.sort(key=lambda q: 0 if rq in q[0].lower() else 1)
         spec_q = [q for q in all_q if SPECIFIC.search(q[0]) and not BOILER.search(q[0])]
         if cls == "hidden" and not spec_q:
             cls = "passing"     # only boilerplate / passing mentions: listed, not a hidden beneficiary

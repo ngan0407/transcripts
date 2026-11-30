@@ -177,11 +177,15 @@ def _emphasise(text: str, style: str) -> str:
     return "".join(res)
 
 
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
 def _p(text: str, style: str = "body") -> Paragraph:
     # U+2B50 has no glyph in DejaVu; use the black star the font does have.
     t = str(text).replace("\u2b50", "\u2605").replace("\n", "<br/>")
     # a bare "&" (S&P, P&L) is read by ReportLab as an entity and printed as "&P;": escape it unless it already is one
     t = re.sub(r"&(?!(?:[a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);)", "&amp;", t)
+    t = _CTRL.sub(" ", t)          # control characters from extracted PDFs/HTML (NUL would clash with the markers)
     return Paragraph(_cjk(_emphasise(t, style)), S[style])
 
 

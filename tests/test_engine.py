@@ -339,3 +339,11 @@ def test_ir_detects_pdf_by_content(cfg, monkeypatch):
     monkeypatch.setattr(http, "get", lambda c, u, **k: b"%PDF-1.6 ...")
     monkeypatch.setattr(ir, "pdf_text", lambda data: "from pdf")
     assert ir.fetch_text(cfg, "https://x/static-files/abc") == "from pdf"
+
+
+def test_pdf_cell_survives_control_characters(tmp_path):
+    pytest.importorskip("reportlab")
+    from tengine.pdf_style import render
+    rep = {"title": "t", "sections": [{"heading": "h", "blocks": [
+        {"type": "table", "columns": ["a"], "rows": [["bad\x00Stext \x07 'quote' +5%"]]}]}]}
+    assert render(rep, tmp_path / "x.pdf").exists()

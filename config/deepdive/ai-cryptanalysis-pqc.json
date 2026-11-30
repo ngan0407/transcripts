@@ -91,5 +91,5 @@
   "hardware security module"
  ],
  "risk_query": "quantum",
- "exclude_context": "binomial|option[- ]pric|option valuation|valuation model|lattice model|monte carlo"
+ "exclude_context": "binomial|option[- ]pric|option valuation|valuation model|lattice model|monte carlo|exercise (rate|pattern)|expected (life|term)|share-based|stock option|\\bSARs?\\b|as to quantum|quantum (of|and) (damages|loss|liability)"
 }

@@ -7,6 +7,7 @@
                                             fetch + process the latest event(s); writes data/coverage/<date>.json
   python run.py inbox                       process files dropped into inbox\\
   python run.py process                     re-run extraction on every stored transcript
+  python run.py clean                       remove broken records and IR transcripts that duplicate a call
   python run.py reparse                     re-parse cached Motley Fool pages (after a parser fix), then process
   python run.py coverage [--date D]         coverage table -> reports/<date>_coverage.md
   python run.py report [--date D] [--days 7]   PDF + JSON -> reports/<date>_transcripts.pdf
@@ -145,6 +146,10 @@ def cmd_reparse(cfg: Settings, a):
     cmd_process(cfg, a)
 
 
+def cmd_clean(cfg: Settings, a):
+    print(f"cleaned {fetch.clean(cfg)} records")
+
+
 def cmd_process(cfg: Settings, a):
     print(f"reprocessed {reprocess_all(cfg)} transcripts")
 
@@ -193,6 +198,7 @@ def main(argv=None):
     sub.add_parser("inbox")
     sub.add_parser("process")
     sub.add_parser("reparse")
+    sub.add_parser("clean")
     s = sub.add_parser("coverage"); s.add_argument("--date", default="")
     s = sub.add_parser("report"); s.add_argument("--date", default=""); s.add_argument("--days", type=int, default=7)
     s = sub.add_parser("deepdive"); s.add_argument("slug"); s.add_argument("--stage", default="all",
@@ -200,7 +206,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     cfg = Settings.load()
     {"doctor": cmd_doctor, "universe": cmd_universe, "calendar": cmd_calendar, "fetch": cmd_fetch,
-     "inbox": cmd_inbox, "process": cmd_process, "reparse": cmd_reparse, "coverage": cmd_coverage, "report": cmd_report,
+     "inbox": cmd_inbox, "process": cmd_process, "reparse": cmd_reparse, "clean": cmd_clean, "coverage": cmd_coverage, "report": cmd_report,
      "deepdive": cmd_deepdive, "v0": cmd_v0}[a.cmd](cfg, a)
 
 

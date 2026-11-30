@@ -3,6 +3,11 @@
 The building chat has no shell on the laptop: the user runs the commands below in a Command Prompt opened in
 `E:\Claude_Projects\Transcripts`; Claude stages the results, analyses them and commits back.
 
+## Automated runs (no typing)
+Claude writes the commands to `jobs\next.txt` (one per line, only `run.py ...` lines or `pip install`), then starts
+`run_job.bat` by double-clicking it in File Explorer (computer use; terminals cannot be typed into), waits for
+`logs\last_run.done` and reads `logs\last_run.log`. You can also double-click `run_job.bat` yourself.
+
 ## One-time setup (user)
 ```bat
 python -m pip install -r requirements.txt
