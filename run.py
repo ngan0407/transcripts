@@ -43,6 +43,9 @@ def _today() -> str:
 def cmd_doctor(cfg: Settings, a):
     if getattr(a, "android", False):
         from tengine import android
+        if getattr(a, "move_to", ""):          # same as android-move (usable before the desk restarts)
+            ok = android.move(a.move_to)
+            print("move done" if ok else "move not done (see above)")
         android.doctor()
         return
     print(f"root         {cfg.root}")
@@ -287,6 +290,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Transcript engine")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("doctor"); s.add_argument("--android", action="store_true", help="Android emulator check")
+    s.add_argument("--move-to", default="", help="with --android: move the SDK and phones there (e.g. E:\\Android)")
     sub.add_parser("android-doctor")
     s = sub.add_parser("android-move"); s.add_argument("--to", default="E:\\Android")
     s = sub.add_parser("universe"); s.add_argument("--show", type=int, default=60)
