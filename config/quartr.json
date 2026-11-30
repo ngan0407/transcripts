@@ -19,7 +19,7 @@
   "investor_day"
  ],
  "avd": "Pixel_7",
- "auto_start": true,
+ "auto_start": false,
  "auto_stop": true,
  "headless": true,
  "emulator_args": [

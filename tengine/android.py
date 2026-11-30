@@ -300,3 +300,62 @@ def move(to: str, log=print) -> bool:
         log("emulator now sees: " + (", ".join(r.stdout.split()) or "NO PHONES (tell Claude)"))
     log(f"adb is now at {new_sdk / 'platform-tools' / 'adb.exe'} (use this folder in PATH)")
     return True
+
+
+def _recycle(paths: list[Path]) -> bool:
+    """Send files/folders to the Windows Recycle Bin (undoable) instead of deleting them outright."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+    FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 4, 16, 64, 1024
+    src = "".join(str(p) + "\0" for p in paths) + "\0"
+    op = SHFILEOPSTRUCTW(None, FO_DELETE, src, None, FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI,
+                         False, None, None)
+    return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not op.fAnyOperationsAborted
+
+
+def clean(log=print) -> bool:
+    """Remove the emulator (phones, system images, emulator, build tools) but keep adb (platform-tools), which
+    the phone connection needs. Everything goes to the Recycle Bin, so it can be restored until emptied."""
+    busy = running()
+    if busy:
+        log(f"close these first, then rerun: {', '.join(busy)}")
+        return False
+    sdk, avd = sdk_path(), avd_home()
+    targets: list[Path] = []
+    stray = Path(__file__).resolve().parents[1] / "Android"          # copy left by the first move attempt
+    if stray.exists():
+        targets.append(stray)
+    if avd.exists():
+        targets.append(avd)
+    if sdk and sdk.exists():
+        targets += [p for p in sdk.iterdir() if p.name.lower() != "platform-tools"]
+    local_google = Path(os.environ.get("LOCALAPPDATA", "")) / "Google"
+    targets += [Path(p) for p in glob.glob(str(local_google / "AndroidStudio*"))]   # Studio caches/logs on C:
+    if not targets:
+        log("nothing to clean")
+        return True
+    total = 0
+    for t in targets:
+        b = size_of(t)[1] if t.is_dir() else t.stat().st_size
+        total += b
+        log(f"  to Recycle Bin: {t}  ({gb(b)})")
+    subprocess.run([str(sdk / "platform-tools" / "adb.exe"), "kill-server"], capture_output=True) if sdk else None
+    ok = _recycle(targets)
+    left = [t for t in targets if t.exists()]
+    for t in left:
+        log(f"  could not move: {t}")
+    try:                                               # the phones folder setting is no longer needed
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, "ANDROID_AVD_HOME")
+        log("  removed ANDROID_AVD_HOME")
+    except OSError:
+        pass
+    log(f"moved {gb(total)} to the Recycle Bin ({'all' if ok and not left else 'partly'}); "
+        f"kept adb at {sdk / 'platform-tools' if sdk else '?'}")
+    return ok and not left

@@ -48,6 +48,9 @@ def cmd_doctor(cfg: Settings, a):
             print("move done" if ok else "move not done (see above)")
         if getattr(a, "fix_avds", False):
             android.fix_avds()
+        if getattr(a, "clean", False):
+            android.clean()
+            return
         android.doctor()
         return
     print(f"root         {cfg.root}")
@@ -303,6 +306,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Transcript engine")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("doctor"); s.add_argument("--android", action="store_true", help="Android emulator check")
+    s.add_argument("--clean", action="store_true", help="with --android: emulator to the Recycle Bin, keep adb")
     s.add_argument("--fix-avds", action="store_true", help="with --android: point the phones at the SDK's new place")
     s.add_argument("--move-to", default="", help="with --android: move the SDK and phones there (e.g. E:\\Android)")
     sub.add_parser("android-doctor")
