@@ -364,7 +364,7 @@ def render(report: dict, out_path: Path, base_dir: Path | None = None) -> Path:
         canvas.saveState()
         canvas.setFont(FONT, 7)
         canvas.setFillColor(MUTED)
-        canvas.drawString(margin, 9 * mm, report.get("footer", "Theme Engine · private"))
+        canvas.drawString(margin, 9 * mm, report.get("footer", "Transcript Engine · private"))
         canvas.drawRightString(A4[0] - margin, 9 * mm, f"Page {doc_.page}")
         canvas.restoreState()
 

@@ -30,7 +30,9 @@ SPECIFIC = re.compile(r"(\$\s?\d[\d,.]*\s?(million|billion)?|\d[\d,.]*\s?%|sold 
                       r"award|order|design win|shipp\w+|revenue|bookings|launched|general availability|deployed|"
                       r"partnership|agreement|certif\w+|validated|FIPS|CNSA|government|federal|mandate)", re.I)
 BOILER = re.compile(r"(could|may|might) (be )?(adversely|materially|negatively)|risk factors?|no assurance|"
-                    r"forward-looking|we cannot (assure|guarantee)", re.I)
+                    r"forward-looking|we cannot (assure|guarantee)|risks? (relating|related) to|uncertaint|"
+                    r"\((?:[ivx]{1,5})\)|could (expose|render|result)|may (render|become obsolete)", re.I)
+SHELL = re.compile(r"\b(acquisition corp|acquisition co\b|capital corp|spac|blank check|fund|trust|etf)\b", re.I)
 REVENUE_LINK = re.compile(r"(\$\s?\d[\d,.]*\s?(million|billion)|\d[\d,.]*\s?%)[^.]{0,80}(revenue|sales|bookings|orders?|"
                           r"backlog|pipeline|contract)|(revenue|sales|bookings|orders?|backlog|pipeline|contract)[^.]{0,80}"
                           r"(\$\s?\d[\d,.]*\s?(million|billion)|\d[\d,.]*\s?%)", re.I)
@@ -68,6 +70,27 @@ def search(cfg: Settings, req: dict, log=print) -> dict:
         except Exception as e:  # noqa: BLE001
             errors[term] = f"{type(e).__name__}: {str(e)[:160]}"
             log(f"  sec  {term!r}: ERROR {errors[term]}")
+    # the 100-300 newest hits per term crowd out large filers: search each candidate company directly too
+    secm = U.sec_map(cfg)
+    ben_q = " OR ".join(f'"{t}"' for t in req.get("candidate_query_terms", req["search_terms"][:8]))
+    risk_q = req.get("risk_query", "quantum")
+    cands = req.get("candidates", {})
+    for group, tickers in cands.items():
+        for tk in tickers:
+            info = secm.get(tk.upper())
+            if not info:
+                errors[f"candidate {tk}"] = "no CIK (non-US or unknown ticker)"
+                continue
+            q = risk_q if group == "at_risk" else ben_q
+            try:
+                total, hs = sec.efts(cfg, q, FORMS, start.isoformat(), end.isoformat(), max_hits=20, ciks=[info["cik"]])
+                for h in hs:
+                    h["term"], h["risk"], h["candidate"] = (risk_q if group == "at_risk" else "candidate"), group == "at_risk", True
+                    h["ticker"] = h.get("ticker") or tk.upper()
+                hits += hs
+                log(f"  sec  candidate {tk}: {total} documents")
+            except Exception as e:  # noqa: BLE001
+                errors[f"candidate {tk}"] = f"{type(e).__name__}: {str(e)[:160]}"
     local = search_local(cfg, terms, req, start.isoformat())
     log(f"  transcripts store: {len(local)} hits")
     out = {"start": start.isoformat(), "end": end.isoformat(), "totals": totals, "errors": errors,
@@ -122,14 +145,28 @@ def pick_docs(hits: list[dict], per_company: int = 3, max_docs: int = 160) -> li
 def quotes(cfg: Settings, req: dict, log=print) -> dict:
     hits = load_json(workdir(cfg, req["slug"]) / "hits.json") or {}
     terms = list(dict.fromkeys(req["search_terms"] + req.get("risk_terms", [])))
-    docs = pick_docs(hits.get("sec_hits", []), int(req.get("docs_per_company", 3)), int(req.get("max_docs", 160)))
+    all_hits = hits.get("sec_hits", [])
+    docs = pick_docs([h for h in all_hits if not h.get("candidate")], int(req.get("docs_per_company", 2)),
+                     int(req.get("max_docs", 250)))
+    docs += pick_docs([h for h in all_hits if h.get("candidate")], 2, 200)     # candidates always opened
+    seen, uniq = set(), []
+    for h in docs:
+        if (h["adsh"], h["filename"]) not in seen:
+            seen.add((h["adsh"], h["filename"]))
+            uniq.append(h)
+    docs = uniq
+    risk_q = req.get("risk_query", "quantum")
+    exclude = req.get("exclude_context")
     out, errors = [], []
     for i, h in enumerate(docs):
         try:
             text = sec.html_to_text(http.get(cfg, h["url"], ua=sec._ua(cfg)))
-            qs = sec.sentences_with(text, terms, max_n=3)
+            look = terms + ([risk_q] if h.get("risk") else [])
+            qs = sec.sentences_with(text, look, max_n=3, exclude=exclude)
+            low = text.lower()
             out.append({**{k: h[k] for k in ("cik", "company", "ticker", "form", "file_type", "date", "url", "adsh")},
-                        "terms": sorted({t for t in terms if t.lower() in text.lower()}), "quotes": qs})
+                        "terms": sorted({t for t in look if t.lower() in low}), "quotes": qs,
+                        "risk": bool(h.get("risk")), "candidate": bool(h.get("candidate"))})
         except Exception as e:  # noqa: BLE001
             errors.append(f"{h['url']}: {type(e).__name__}: {str(e)[:120]}")
         if (i + 1) % 20 == 0:
@@ -219,15 +256,20 @@ def rank(cfg: Settings, req: dict, today: date | None = None) -> dict:
         return cos[key]
 
     for h in hits.get("sec_hits", []):
+        if h.get("candidate"):
+            continue            # counted through the opened documents (their real terms), not the OR query
         tk = (h.get("ticker") or (cik_to_tk.get(h["cik"], ("", {}))[0])).upper()
         e = entry(tk or f"CIK{h['cik']}", h["company"], tk, h["cik"])
         (e["risk_terms"] if h.get("risk") else e["terms"]).add(h["term"])
         e["hit_dates"].append(h["date"])
         e["n_hits"] += 1
+    risk_set = set(req.get("risk_terms", [])) | {req.get("risk_query", "quantum")}
     for d in qdocs:
         tk = (d.get("ticker") or (cik_to_tk.get(d["cik"], ("", {}))[0])).upper()
         e = entry(tk or f"CIK{d['cik']}", d["company"], tk, d["cik"])
         e["docs"].append(d)
+        for t in d.get("terms", []):
+            (e["risk_terms"] if t in risk_set else e["terms"]).add(t)
     for h in hits.get("transcript_hits", []):
         e = entry(h["ticker"], h.get("company", ""), h["ticker"], (secm.get(h["ticker"]) or {}).get("cik"))
         (e["risk_terms"] if h.get("risk") else e["terms"]).add(h["term"])
@@ -235,8 +277,8 @@ def rank(cfg: Settings, req: dict, today: date | None = None) -> dict:
 
     companies = []
     for key, e in cos.items():
-        if not e["docs"] and not e["tr_hits"]:
-            continue          # never opened: no quote, cannot be ranked
+        if not any(d["quotes"] for d in e["docs"]) and not e["tr_hits"]:
+            continue          # no usable quote (never opened, or only excluded contexts): cannot be ranked
         score, why = _score(e, today)
         tk = e["ticker"]
         size_rank = (secm.get(tk) or {}).get("rank")
@@ -247,6 +289,8 @@ def rank(cfg: Settings, req: dict, today: date | None = None) -> dict:
         all_q.sort(key=lambda x: 0 if (SPECIFIC.search(x[0]) and not BOILER.search(x[0])) else 1)
         if tk in {t.upper() for t in cands.get("at_risk", [])} or (e["risk_terms"] and not e["terms"]):
             cls = "at_risk"
+        elif SHELL.search(e["company"] or ""):
+            cls = "passing"     # SPAC / fund / trust: a shell talking about its merger target, not an operator
         elif tk in ctx_tickers or (size_rank is not None and size_rank < int(req.get("large_rank", 300))):
             cls = "obvious"
         else:
@@ -263,6 +307,10 @@ def rank(cfg: Settings, req: dict, today: date | None = None) -> dict:
                        "ai_basket_corr": "no ticker", "crowding": "no ticker"},
         })
     companies.sort(key=lambda c: c["_score"], reverse=True)
+    # at risk: the biggest exposures first (size rank), the theme's losers list is about who has most to lose
+    risk = sorted([c for c in companies if c["class"] == "at_risk"],
+                  key=lambda c: (c["size_rank"] if c["size_rank"] is not None else 10 ** 6))
+    companies = [c for c in companies if c["class"] != "at_risk"] + risk
     found = {c["ticker"] for c in companies}
     dropped = sorted({t.upper() for grp in cands.values() for t in grp} - found)
     gaps = [

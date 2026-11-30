@@ -19,12 +19,15 @@ SOURCE_KINDS = ("ir", "sec_8k", "sec_filing", "web_transcript", "audio_transcrib
 
 EXEC_ROLE = re.compile(r"chief|ceo|cfo|coo|cto|president|chair|founder|officer|vice president|\bvp\b|head of|"
                        r"treasurer|controller|director|general manager|investor relations|executive", re.I)
-QA_START = re.compile(r"(question[- ]and[- ]answer|q\s*&\s*a\b|first question|open (the|it up for) questions|"
-                      r"take (your|our first) questions?|begin the question)", re.I)
-# an executive opening Q&A must say so explicitly ("we will now transition to Q&A"), not just mention it
-QA_START_EXEC = re.compile(r"\b(now|ready to|let'?s|open (it|the line) up|move to|turn (it )?(over )?to)\b.{0,40}"
-                           r"(q\s*&\s*a\b|questions?\b)", re.I)
-ASKER = re.compile(r"(?:question|line)\s+(?:comes|is coming)?\s*from(?: the line of)?\s+(?P<name>[A-Z][\w.'\- ]+?)"
+# Q&A starts when someone actually opens it ("we will now begin the question-and-answer session", "your first
+# question comes from", "for our first question, we'll go to"); a welcome line that only announces a later Q&A
+# ("after the presentation there will be a question-and-answer session") does not count.
+QA_START = re.compile(r"(first question|next question|question comes from|questions? (is|are) from|"
+                      r"\b(now|ready to)\b.{0,30}\b(begin|open|start|take|conduct|move|transition|go)\w*\b.{0,30}"
+                      r"(q\s*&\s*a\b|question)|open (the call|the line|it) (up )?(for|to) (your )?questions)", re.I)
+QA_START_EXEC = QA_START
+ASKER = re.compile(r"(?:(?:question|line)\s+(?:comes|is coming)?\s*from(?: the line of)?|go to|followed by|"
+                   r"we'll take|next up is)\s+(?P<name>[A-Z][\w.'\- ]+?)"
                    r"\s+(?:with|from|of|at)\s+(?P<firm>[A-Z][\w&.,'\- ]+?)(?:[.,;]|\s+(?:please|your line)|$)",
                    re.I)
 

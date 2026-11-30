@@ -22,7 +22,8 @@ GUIDE = re.compile(r"\b(expect|expects|expected|guid(e|ance|ing)|outlook|forecas
 NUMBER = re.compile(r"(\$\s?\d[\d,.]*\s?(?:million|billion|trillion|[mbk]\b)?|\d[\d,.]*\s?(?:%|percent|basis points|bps|"
                     r"million|billion|units|x\b|gigawatts?|gw\b|megawatts?|mw\b|satellites|per month|per quarter)|"
                     r"\b(?:double|triple|tenfold|10x)\b)", re.I)
-SUPPLY = re.compile(r"\b(sold out|supply[- ]constrain\w*|constrain\w*|tight(ness|er|ening)?|shortage\w*|allocat\w+|"
+SUPPLY = re.compile(r"\b(sold out|supply[- ]constrain\w*|constrain\w*|tight(ness|er|ening)?|shortage\w*|on allocation|"
+                    r"allocat\w+ (of )?(our )?(supply|capacity|wafers|units|product|parts|output)|"
                     r"lead[- ]times?|backlog|capacity (is |remains )?(fully )?(booked|reserved|sold)|demand (exceeds|"
                     r"outstrips|outpac\w+|well ahead of) supply|eas(e|ing) (of )?(supply|constraints|tightness)|"
                     r"(capacity|supply|constraints?|tightness|shortages?) (is |are |has |have )?(been )?eas(e|es|ed|ing)|"
@@ -92,17 +93,46 @@ def tone(s: str) -> int:
     return (p > n) - (n > p)
 
 
+SUPPLY_LABELS = [("sold out", r"sold out|booked (out|through)"), ("constrained", r"constrain"), ("tight", r"tight"),
+                 ("shortage", r"shortage|bottleneck"), ("allocation", r"allocat"), ("lead times", r"lead[- ]time"),
+                 ("backlog", r"backlog"), ("easing", r"eas(e|es|ed|ing)"), ("oversupply", r"oversuppl"),
+                 ("inventory correction", r"inventory|digestion"), ("pricing", r"pric")]
+
+
+def supply_label(match: str) -> str:
+    for label, rx in SUPPLY_LABELS:
+        if re.search(rx, match, re.I):
+            return label
+    return match.lower()
+
+
+# tags whose keywords are too generic on their own: the sentence must also carry one of these words
+TAG_REQUIRES = {"ai-capex": r"\bai\b|hyperscal|data ?cent|gpu|accelerat", "semi-equipment": r"wafer|fab\b|equipment|lithograph|etch",
+                "power": r"grid|gigawatt|\bgw\b|megawatt|utilit|electric|data ?cent"}
+
+GENERIC_KW = {"launch", "power", "board", "ceo", "security", "orbit", "cloud", "memory", "flash", "china", "policy",
+              "chip", "chips", "optics", "data", "model", "models", "ai"}
+
+
 def _theme_hits(s: str, ctx: Context) -> list[str]:
+    """A tag counts when its own name (or a long, specific keyword) appears, or when two of its keywords do:
+    the theme engine's keyword lists include generic words ('launch', 'power') that alone mislead."""
     low = s.lower()
     out = []
     for tag, kws in ctx.tag_keywords.items():
         if tag in ctx.context_tags:
             continue
+        hits = []
         for kw in kws:
             kw_l = kw.lower()
             if (len(kw_l) <= 4 and re.search(rf"\b{re.escape(kw_l)}\b", low)) or (len(kw_l) > 4 and kw_l in low):
-                out.append(ctx.canonical_tag(tag))
-                break
+                hits.append(kw_l)
+        strong = [h for h in hits if h not in GENERIC_KW and (h == tag or h in tag or len(h) >= 8)]
+        need = TAG_REQUIRES.get(ctx.canonical_tag(tag))
+        if need and not re.search(need, low):
+            continue
+        if strong or len(set(hits)) >= 2:
+            out.append(ctx.canonical_tag(tag))
     return out
 
 
@@ -132,6 +162,9 @@ def _confidence(kind: str, s: str, turn: dict) -> tuple[str, str]:
     if has_num or (kind == "supply_demand" and senior):
         return "Medium", "quantified" if has_num else "specific supply wording by a senior executive"
     return "Low", "qualitative mention"
+
+
+PER_TAG_CAP = {"theme": 2, "supply_demand": 3, "metric_change": 4, "guidance": 12}
 
 
 def extract(tr: dict, ctx: Context, max_signals: int = 30) -> tuple[list[dict], dict]:
@@ -173,7 +206,8 @@ def extract(tr: dict, ctx: Context, max_signals: int = 30) -> tuple[list[dict], 
         if rc == "operator" or t.get("speaker") == "Operator":
             continue
         for j, s in enumerate(sentences(t.get("text", ""))):
-            if len(s.split()) < 6 or re.search(r"forward-looking|safe harbor|non-gaap financial measures", s, re.I):
+            if len(s.split()) < 6 or re.search(r"forward-looking|safe harbor|non-gaap financial measures|risks and "
+                                               r"uncertainties|securities and exchange commission|form 10-[kq]", s, re.I):
                 continue
             low = s.lower()
             for m in METRIC_NAMES:
@@ -183,7 +217,7 @@ def extract(tr: dict, ctx: Context, max_signals: int = 30) -> tuple[list[dict], 
             if GUIDE.search(s) and NUMBER.search(s):
                 kinds.append(("guidance", "guidance", GUIDE))
             if SUPPLY.search(s):
-                kinds.append(("supply_demand", SUPPLY.search(s).group(0).lower(), SUPPLY))
+                kinds.append(("supply_demand", supply_label(SUPPLY.search(s).group(0)), SUPPLY))
             if not kinds and METRIC.search(s):
                 kinds.append(("metric_change", "reported change", METRIC))
             for tag in _theme_hits(s, ctx):
@@ -204,5 +238,13 @@ def extract(tr: dict, ctx: Context, max_signals: int = 30) -> tuple[list[dict], 
     order = {"High": 0, "Medium": 1, "Low": 2}
     kind_order = {"guidance": 0, "supply_demand": 1, "evasion": 2, "theme": 3, "metric_change": 4}
     sigs.sort(key=lambda x: (order[x["confidence"]], kind_order.get(x["type"], 9)))
-    return sigs[:max_signals], {"analyst_topics": dict(sorted(topics.items(), key=lambda kv: -kv[1])),
+    # keep the best few per (type, tag) so one repeated word cannot flood an event
+    kept, per = [], {}
+    for x in sigs:
+        k = (x["type"], x["tag"] if x["type"] != "guidance" else "")
+        if per.get(k, 0) >= PER_TAG_CAP.get(x["type"], 99):
+            continue
+        per[k] = per.get(k, 0) + 1
+        kept.append(x)
+    return kept[:max_signals], {"analyst_topics": dict(sorted(topics.items(), key=lambda kv: -kv[1])),
                                 "metrics_seen": sorted(metrics)}

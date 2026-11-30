@@ -30,9 +30,20 @@ def _key(url: str) -> str:
     return hashlib.sha1(url.encode()).hexdigest()
 
 
-def cache_path(cfg: Settings, url: str) -> Path:
+def cache_path(cfg: Settings, url: str, binary: bool = False) -> Path:
     host = urlparse(url).netloc or "local"
-    return cfg.data / "cache" / host / _key(url)
+    return cfg.data / "cache" / host / (_key(url) + (".bin" if binary else ""))
+
+
+def _ssl_context():
+    """Verified TLS. Uses certifi's CA bundle when installed (Windows' own store can hold an expired
+    intermediate: 'certificate has expired' on 30 Nov for investor.nvidia.com). Never disables verification."""
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
 
 
 def put(cfg: Settings, url: str, body: str) -> Path:
@@ -50,7 +61,7 @@ def cached(cfg: Settings, url: str) -> str | None:
 def get(cfg: Settings, url: str, *, ua: str | None = None, max_age_s: float | None = None, binary: bool = False,
         accept: str = "text/html,application/json;q=0.9,*/*;q=0.8"):
     """Return text (or bytes if binary). Uses the cache unless older than max_age_s (None = forever)."""
-    p = cache_path(cfg, url)
+    p = cache_path(cfg, url, binary)
     if p.exists() and (max_age_s is None or time.time() - p.stat().st_mtime < max_age_s):
         return p.read_bytes() if binary else p.read_text(encoding="utf-8", errors="replace")
     host = urlparse(url).netloc
@@ -62,7 +73,7 @@ def get(cfg: Settings, url: str, *, ua: str | None = None, max_age_s: float | No
     req = urllib.request.Request(url, headers={"User-Agent": ua or UA_BROWSER, "Accept": accept,
                                                "Accept-Encoding": "gzip"})
     try:
-        with urllib.request.urlopen(req, timeout=40) as r:
+        with urllib.request.urlopen(req, timeout=40, context=_ssl_context()) as r:
             data = r.read()
             if r.headers.get("Content-Encoding") == "gzip":
                 data = gzip.decompress(data)

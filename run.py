@@ -7,6 +7,7 @@
                                             fetch + process the latest event(s); writes data/coverage/<date>.json
   python run.py inbox                       process files dropped into inbox\\
   python run.py process                     re-run extraction on every stored transcript
+  python run.py reparse                     re-parse cached Motley Fool pages (after a parser fix), then process
   python run.py coverage [--date D]         coverage table -> reports/<date>_coverage.md
   python run.py report [--date D] [--days 7]   PDF + JSON -> reports/<date>_transcripts.pdf
   python run.py deepdive <slug> [--stage search|quotes|rank|all]
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from datetime import datetime, timezone
 
 from tengine import calendar as C
@@ -110,6 +112,7 @@ def cmd_fetch(cfg: Settings, a):
     names = _names(cfg, a)
     print(f"fetching {len(names)} names: {', '.join(n['ticker'] for n in names)}")
     fetch.run(cfg, names, n=a.n, sources=tuple(a.sources.split(",")), process=process)
+    _universe(cfg)                         # calendar again, now with the results dates just seen
     p = coverage.write(cfg, _today())
     print(f"coverage -> {p}")
 
@@ -117,6 +120,29 @@ def cmd_fetch(cfg: Settings, a):
 def cmd_inbox(cfg: Settings, a):
     out = fetch.run_inbox(cfg, process=process)
     print(f"inbox: {len(out)} processed")
+
+
+def cmd_reparse(cfg: Settings, a):
+    """Re-parse stored Motley Fool transcripts from the cache (after a parser fix), then re-extract all."""
+    from tengine import http
+    from tengine.sources import fool
+    n = 0
+    for rec in T.index(cfg):
+        if rec["source_kind"] != "web_transcript":
+            continue
+        page = http.cached(cfg, rec["source_url"])
+        if not page:
+            print(f"  {rec['ticker']}: not in cache, skipped")
+            continue
+        tr = fool.parse_page(page, rec["source_url"], rec["ticker"], rec.get("company", ""))
+        old_turns = T.turns_path(cfg, rec)
+        if T.stem(tr) != T.stem(rec):          # name changed: remove the old files so nothing is duplicated
+            for p in (cfg.root / rec["text_path"].replace("\\", "/"), cfg.root / rec["_path"], old_turns):
+                Path(p).unlink(missing_ok=True)
+        T.save(cfg, tr)
+        n += 1
+    print(f"re-parsed {n} call transcripts")
+    cmd_process(cfg, a)
 
 
 def cmd_process(cfg: Settings, a):
@@ -166,6 +192,7 @@ def main(argv=None):
         s.add_argument("--sources", default="fool,sec,ir,yahoo")
     sub.add_parser("inbox")
     sub.add_parser("process")
+    sub.add_parser("reparse")
     s = sub.add_parser("coverage"); s.add_argument("--date", default="")
     s = sub.add_parser("report"); s.add_argument("--date", default=""); s.add_argument("--days", type=int, default=7)
     s = sub.add_parser("deepdive"); s.add_argument("slug"); s.add_argument("--stage", default="all",
@@ -173,7 +200,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     cfg = Settings.load()
     {"doctor": cmd_doctor, "universe": cmd_universe, "calendar": cmd_calendar, "fetch": cmd_fetch,
-     "inbox": cmd_inbox, "process": cmd_process, "coverage": cmd_coverage, "report": cmd_report,
+     "inbox": cmd_inbox, "process": cmd_process, "reparse": cmd_reparse, "coverage": cmd_coverage, "report": cmd_report,
      "deepdive": cmd_deepdive, "v0": cmd_v0}[a.cmd](cfg, a)
 
 

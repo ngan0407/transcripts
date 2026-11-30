@@ -3,27 +3,93 @@
  "theme": "AI-accelerated cryptanalysis → post-quantum / crypto-agility migration",
  "thesis": "If frontier AI speeds up attacks on today's public-key cryptography (lattice and related), migration to post-quantum and crypto-agile systems becomes urgent; suppliers of PQC, key management, PKI and hardware roots of trust benefit, systems relying on today's cryptography are at risk.",
  "status": "unconfirmed",
- "source": {"who": "@AndrewCurran_ (X post, content provided by the user)", "date": "2026-11-29",
-            "summary": "Anthropic advance in lattice/related cryptanalysis presented 17 Nov at an invitation-only MIT CSAIL 'Lattice Frontier Workshop'; new 21-member Cryptography Incident Review Group with a 'Forthcoming statement'."},
- "confirmed": ["A 21-member Cryptography Incident Review Group is live (members incl. Dan Boneh, Vinod Vaikuntanathan, Vadim Lyubashevsky of IBM Research, Chris Peikert, Justin Thaler) with a 'Forthcoming statement'.",
-               "Vaikuntanathan: 'The future of cryptography cannot depend solely on the hope that our existing assumptions survive AI.'"],
- "interpretation": ["Anthropic's role and the size of the advance are Curran's interpretation until the group's statement is out (Day 2 panel 'Understanding the Anthropic results' later renamed 'Discussion')."],
- "cohort_context": ["pennycheck (Discord): 'the current news i don't believe is related to quantum its coming from the frontier labs AI'",
-                    "peonyKingOF: 'the same stuff vulnerable to quantum is vulnerable to ai'",
-                    "Vmaxpax: 'post-mythos' cyber", "pennycheck: earlier crypto-puts idea"],
- "search_terms": ["post-quantum", "PQC", "quantum-safe", "quantum-resistant", "crypto-agility", "cryptographic agility",
-                  "lattice-based", "ML-KEM", "Kyber", "ML-DSA", "Dilithium", "SLH-DSA", "harvest now, decrypt later",
-                  "NIST PQC", "CNSA 2.0", "certificate lifecycle", "hardware security module", "secure element",
-                  "root of trust", "cryptographic inventory"],
- "risk_terms": ["bitcoin treasury", "digital asset treasury"],
- "candidates": {"obvious": ["PANW", "NET", "AKAM", "FFIV", "CRWD", "OKTA", "IBM"],
-                "hidden": ["RMBS", "LSCC", "NXPI", "MCHP", "LAES", "ARQQ", "BTQ"],
-                "at_risk": ["MSTR", "COIN"]},
- "kill_criteria": ["The Review Group's statement says no practical break of deployed schemes (ML-KEM/ML-DSA or RSA/ECC) and no accelerated timeline.",
-                   "No new on-record PQC revenue, orders or mandates from the hidden names within two quarters.",
-                   "NIST/CISA keep the existing migration deadlines unchanged after the statement."],
+ "source": {
+  "who": "@AndrewCurran_ (X post, content provided by the user)",
+  "date": "2026-11-29",
+  "summary": "Anthropic advance in lattice/related cryptanalysis presented 17 Nov at an invitation-only MIT CSAIL 'Lattice Frontier Workshop'; new 21-member Cryptography Incident Review Group with a 'Forthcoming statement'."
+ },
+ "confirmed": [
+  "A 21-member Cryptography Incident Review Group is live (members incl. Dan Boneh, Vinod Vaikuntanathan, Vadim Lyubashevsky of IBM Research, Chris Peikert, Justin Thaler) with a 'Forthcoming statement'.",
+  "Vaikuntanathan: 'The future of cryptography cannot depend solely on the hope that our existing assumptions survive AI.'"
+ ],
+ "interpretation": [
+  "Anthropic's role and the size of the advance are Curran's interpretation until the group's statement is out (Day 2 panel 'Understanding the Anthropic results' later renamed 'Discussion')."
+ ],
+ "cohort_context": [
+  "pennycheck (Discord): 'the current news i don't believe is related to quantum its coming from the frontier labs AI'",
+  "peonyKingOF: 'the same stuff vulnerable to quantum is vulnerable to ai'",
+  "Vmaxpax: 'post-mythos' cyber",
+  "pennycheck: earlier crypto-puts idea"
+ ],
+ "search_terms": [
+  "post-quantum",
+  "PQC",
+  "quantum-safe",
+  "quantum-resistant",
+  "crypto-agility",
+  "cryptographic agility",
+  "lattice-based",
+  "ML-KEM",
+  "Kyber",
+  "ML-DSA",
+  "Dilithium",
+  "SLH-DSA",
+  "harvest now, decrypt later",
+  "NIST PQC",
+  "CNSA 2.0",
+  "certificate lifecycle",
+  "hardware security module",
+  "secure element",
+  "root of trust",
+  "cryptographic inventory"
+ ],
+ "risk_terms": [
+  "bitcoin treasury",
+  "digital asset treasury"
+ ],
+ "candidates": {
+  "obvious": [
+   "PANW",
+   "NET",
+   "AKAM",
+   "FFIV",
+   "CRWD",
+   "OKTA",
+   "IBM"
+  ],
+  "hidden": [
+   "RMBS",
+   "LSCC",
+   "NXPI",
+   "MCHP",
+   "LAES",
+   "ARQQ",
+   "BTQ"
+  ],
+  "at_risk": [
+   "MSTR",
+   "COIN"
+  ]
+ },
+ "kill_criteria": [
+  "The Review Group's statement says no practical break of deployed schemes (ML-KEM/ML-DSA or RSA/ECC) and no accelerated timeline.",
+  "No new on-record PQC revenue, orders or mandates from the hidden names within two quarters.",
+  "NIST/CISA keep the existing migration deadlines unchanged after the statement."
+ ],
  "quarters": 8,
- "max_hits_per_term": 100,
- "docs_per_company": 3,
- "max_docs": 160
+ "max_hits_per_term": 300,
+ "docs_per_company": 2,
+ "max_docs": 250,
+ "candidate_query_terms": [
+  "post-quantum",
+  "quantum-safe",
+  "quantum-resistant",
+  "PQC",
+  "crypto-agility",
+  "ML-KEM",
+  "CNSA 2.0",
+  "hardware security module"
+ ],
+ "risk_query": "quantum",
+ "exclude_context": "binomial|option[- ]pric|option valuation|valuation model|lattice model|monte carlo"
 }

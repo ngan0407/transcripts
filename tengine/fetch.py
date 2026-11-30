@@ -91,18 +91,20 @@ def run(cfg: Settings, names: list[dict], n: int = 1, sources=("fool", "sec", "i
                 if errs:
                     r["error"] = "; ".join(d["text"] for d in errs)[:300]
                 if not docs and not errs:
-                    r["error"] = "no IR page configured (config/ir.json)"
+                    conf = (load_json(cfg.root / "config" / "ir.json", {}) or {}).get(tk)
+                    r["error"] = ("no documents found on the IR page (it may need JavaScript)" if conf
+                                  else "no IR page configured (config/ir.json)")
                 for d in docs:
                     r["kinds"][d["kind"]] = r["kinds"].get(d["kind"], 0) + 1
                 r["available"] = sum(v for k, v in r["kinds"].items() if k != "webcast")
                 text_docs = [d for d in docs if d["kind"] in ("transcript", "prepared_remarks", "cfo_commentary",
                                                              "shareholder_letter")]
                 for d in text_docs[:n]:
-                    tr = _ir_record(cfg, tk, company, d)
+                    tr = _ir_record(cfg, tk, company, d, st["last_results"].get(tk))
                     r["fetched"].append(_save(cfg, tr, process))
             except Exception as e:  # noqa: BLE001
                 r["error"] = _err(e)
-            log(f"  {tk:6} ir    {r['kinds']}{'  ERROR ' + r['error'] if r['error'] else ''}")
+            log(f"  {tk:6} ir    {r['kinds']} fetched {len(r['fetched'])}{'  ERROR ' + r['error'] if r['error'] else ''}")
         # ------------------------------------------------ Yahoo (count only)
         if "yahoo" in sources:
             r = row["yahoo"] = {"available": 0, "latest": None, "supplier": "", "error": None}
@@ -117,12 +119,12 @@ def run(cfg: Settings, names: list[dict], n: int = 1, sources=("fool", "sec", "i
     return cov
 
 
-def _ir_record(cfg: Settings, tk: str, company: str, d: dict) -> dict:
+def _ir_record(cfg: Settings, tk: str, company: str, d: dict, last_results: str | None = None) -> dict:
     text = ir.fetch_text(cfg, d["url"])
     turns = T.parse_plain(text) if d["kind"] in ("transcript", "prepared_remarks") else [
         {"speaker": company or tk, "role": f"Company ({d['kind'].replace('_', ' ')})", "firm": "",
          "role_class": "executive", "section": "prepared", "text": text}]
-    when = _date_from(d)
+    when = _date_from(d) or last_results or date.today().isoformat()
     return {"ticker": tk, "company": company, "event_type": "earnings", "date": when,
             "title": f"{company or tk} {d['fiscal'] or ''} {d['kind'].replace('_', ' ')}".replace("  ", " ").strip(),
             "source_url": d["url"], "source_kind": "ir", "source": "ir", "speakers": T.speakers_of(turns),
@@ -134,7 +136,7 @@ def _date_from(d: dict) -> str:
     m = re.search(r"(20\d\d)[-_/]?(\d\d)[-_/]?(\d\d)", d["url"])
     if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31:
         return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
-    return date.today().isoformat()
+    return ""      # undated link: the caller uses the latest results date (IR pages list the newest first)
 
 
 def _save(cfg: Settings, tr: dict, process=None) -> str:

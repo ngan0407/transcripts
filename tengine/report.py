@@ -38,6 +38,21 @@ def _myt(iso: str) -> str:
     return dt.strftime("%a %d %b") + ("" if dt.hour == 8 and dt.minute == 0 else dt.strftime(" %H:%M MYT"))
 
 
+def pick_signals(r: dict) -> list[dict]:
+    """A readable mix per event: calls up to 7 signals, documents up to 3; Low only if nothing else;
+    at most 3 guidance lines, then supply/demand, evasions, drift, themes."""
+    cap = 7 if r["source_kind"] in ("web_transcript", "user_provided", "audio_transcribed") else 3
+    sigs = [s for s in r.get("signals", []) if s["confidence"] != "Low"] or r.get("signals", [])[:2]
+    order = {"evasion": 0, "drift": 1, "supply_demand": 2, "guidance": 3, "theme": 4, "metric_change": 5}
+    out, per = [], {}
+    limit = {"guidance": 3, "supply_demand": 2, "theme": 2, "metric_change": 1, "evasion": 2, "drift": 2}
+    for s in sorted(sigs, key=lambda x: ({"High": 0, "Medium": 1, "Low": 2}[x["confidence"]], order.get(x["type"], 9))):
+        if per.get(s["type"], 0) < limit.get(s["type"], 2):
+            per[s["type"]] = per.get(s["type"], 0) + 1
+            out.append(s)
+    return out[:cap]
+
+
 def build(cfg: Settings, day: str, since_days: int = 7) -> dict:
     recs = [r for r in T.index(cfg) if r["processed_at"][:10] >= (date.fromisoformat(day) - timedelta(days=since_days)).isoformat()]
     cov = load_json(cfg.data / "coverage" / f"{day}.json") or {}
@@ -56,7 +71,12 @@ def build(cfg: Settings, day: str, since_days: int = 7) -> dict:
                    f"{len(all_sigs)} signals ({n_conf} confirm, {n_chal} challenge the X calls / themes).",
                    f"<b>Next 14 days:</b> {len(upcoming)} events on the calendar"
                    f"{' (' + ', '.join(sorted({e['ticker'] for e in upcoming})[:12]) + ')' if upcoming else ''}."]
-        hi = [(r, s) for r, s in all_sigs if s["confidence"] == "High"][:3]
+        seen_tk, hi = set(), []
+        for r, s in all_sigs:
+            if s["confidence"] == "High" and r["ticker"] not in seen_tk and r["source_kind"] == "web_transcript":
+                seen_tk.add(r["ticker"])
+                hi.append((r, s))
+        hi = hi[:4]
         for r, s in hi:
             summary.append(f"<b>{r['ticker']}</b> ({s['type'].replace('_', ' ')}): {_q(s['quote'])} — {_e(s['speaker'])}")
 
@@ -69,7 +89,7 @@ def build(cfg: Settings, day: str, since_days: int = 7) -> dict:
     # 2. key signals per ticker
     blocks = []
     for r in recs:
-        sigs = [s for s in r.get("signals", []) if s["type"] != "metric_change" or s["confidence"] != "Low"][:8]
+        sigs = pick_signals(r)
         if not sigs:
             continue
         note = (ana.get("notes") or {}).get(r["ticker"])
@@ -77,8 +97,9 @@ def build(cfg: Settings, day: str, since_days: int = 7) -> dict:
         if note:
             blocks.append({"type": "para", "text": note})
         blocks.append({"type": "table", "columns": ["Signal", "Quote", "Who", "Read", "Confidence (why)"],
-                       "widths": [0.14, 0.42, 0.12, 0.1, 0.22],
-                       "rows": [[_e(f"{s['type'].replace('_', ' ')}: {s['tag']}")[:40], _q(s["quote"]),
+                       "widths": [0.13, 0.42, 0.11, 0.12, 0.22],
+                       "rows": [[_e(s['type'].replace('_', ' ') + ('' if s['tag'] in (s['type'], 'guidance', 'evasion') else ': ' + s['tag']))[:40],
+                                 _q(s["quote"]),
                                  _e(s["speaker"]), _dir(s["direction"]), f"{s['confidence']} ({_e(s['reason'])[:90]})"]
                                 for s in sigs]})
     sections.append({"heading": "2. What management said (key signals)",

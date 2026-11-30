@@ -310,3 +310,32 @@ def test_report_and_deepdive_offline(cfg, monkeypatch):
     assert any("LAES" in g for g in dossier["gaps"])                         # candidate without a quote is dropped
     jp, pp = deepdive.write(cfg, req, TODAY)
     assert jp.exists() and pp.exists()
+
+
+def test_qa_start_needs_real_opening():
+    turns = [{"speaker": "Operator", "role_class": "operator",
+              "text": "Welcome. After the presentation there will be a question-and-answer session."},
+             {"speaker": "Jane CEO", "role_class": "executive", "text": "Thanks. Revenue grew. Our Q&A section follows."},
+             {"speaker": "Jane CEO", "role_class": "executive", "text": "More prepared remarks."},
+             {"speaker": "Hamza IR", "role_class": "executive",
+              "text": "For our first question, we'll go to Saket Kalia from Barclays."},
+             {"speaker": "Saket Kalia", "role_class": "unknown", "text": "How is demand?"}]
+    out = T.assign_sections(turns)
+    assert [t["section"] for t in out] == ["prepared", "prepared", "prepared", "prepared", "qa"]
+    assert out[4]["role_class"] == "analyst" and out[4]["firm"] == "Barclays"
+
+
+def test_quote_cleaning_and_exclusion():
+    text = ("EX-99.1 3 ex99-1.htm Exhibit 99.1 Acme Signs Deal. Acme ships post-quantum secure elements to a "
+            "federal customer. We value options with a lattice-based binomial model.")
+    qs = sec.sentences_with(text, ["post-quantum", "lattice-based"], exclude="binomial")
+    assert qs == ["Acme ships post-quantum secure elements to a federal customer."]
+
+
+def test_ir_detects_pdf_by_content(cfg, monkeypatch):
+    from tengine import http
+    monkeypatch.setattr(http, "get", lambda c, u, **k: b"<html><p>Prepared remarks text.</p></html>")
+    assert ir.fetch_text(cfg, "https://x/static-files/abc") == "Prepared remarks text."
+    monkeypatch.setattr(http, "get", lambda c, u, **k: b"%PDF-1.6 ...")
+    monkeypatch.setattr(ir, "pdf_text", lambda data: "from pdf")
+    assert ir.fetch_text(cfg, "https://x/static-files/abc") == "from pdf"

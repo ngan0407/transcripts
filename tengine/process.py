@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from . import transcript as T
 from .config import Settings, load_json, save_json
-from .extract import extract, sentences, short_quote, SUPPLY, GUIDE
+from .extract import extract, sentences, short_quote, supply_label, SUPPLY, GUIDE
 from .links import Context
 
 _CTX: dict[str, Context] = {}
@@ -52,7 +52,7 @@ def _key_lines(tr: dict) -> dict[str, str]:
         for s in sentences(t.get("text", "")):
             m = SUPPLY.search(s)
             if m:
-                out.setdefault(f"supply:{m.group(0).lower()}", short_quote(s, SUPPLY))
+                out.setdefault(f"supply:{supply_label(m.group(0))}", short_quote(s, SUPPLY))
             elif GUIDE.search(s) and "%" in s:
                 g = GUIDE.search(s).group(0).lower()
                 out.setdefault(f"guidance:{g}", short_quote(s, GUIDE))

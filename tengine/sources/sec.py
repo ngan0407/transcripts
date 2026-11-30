@@ -245,16 +245,43 @@ def efts(cfg: Settings, q: str, forms=None, start=None, end=None, max_hits: int 
             return total, out
 
 
-def sentences_with(text: str, terms: list[str], max_n: int = 3, width: int = 320) -> list[str]:
-    """Short sentences around the first matches of any term (for quotes)."""
+_DOC_JUNK = re.compile(r"(?:(?<=\s)|^)(?:EX-\d+(?:\.\d+)?|[\w\-]+\.html?|Exhibit \d+(?:\.\d+)?|\d{1,2})(?=\s)")
+
+
+def clean_doc_text(text: str) -> str:
+    """Drop EDGAR wrapper debris ('EX-99.1 3 ex99-1.htm Exhibit 99.1') that sits before the real text."""
     text = re.sub(r"\s+", " ", text)
+    head, rest = text[:400], text[400:]
+    return (_DOC_JUNK.sub(" ", head) + rest).strip()
+
+
+_BOUND = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(“])|\s[•●▪■]\s|\s[-–]\s(?=[A-Z])")
+
+
+def sentences_with(text: str, terms: list[str], max_n: int = 3, width: int = 420,
+                   exclude: str | None = None) -> list[str]:
+    """Whole sentences (or bullet items) that use a term, at most `width` characters, cut at word
+    boundaries with an ellipsis when longer. `exclude`: regex for contexts to skip (e.g. option models)."""
+    text = clean_doc_text(text)
+    bounds = [0] + [m.end() for m in _BOUND.finditer(text)] + [len(text)]
     out = []
     for t in terms:
         for m in re.finditer(re.escape(t), text, re.I):
-            a = max(text.rfind(". ", 0, m.start()) + 2, m.start() - width // 2)
-            b = text.find(". ", m.end())
-            b = len(text) if b == -1 else min(b + 1, m.end() + width // 2)
-            s = htmllib.unescape(text[a:b].strip())
+            # sentence that contains the match
+            a = max(b for b in bounds if b <= m.start())
+            b = min((x for x in bounds if x > m.end()), default=len(text))
+            s = text[a:b].strip(" •●▪■-–")
+            if len(s) > width:
+                lo = max(0, m.start() - a - width // 2)
+                piece = s[lo:lo + width]
+                if lo:
+                    piece = "…" + piece[piece.find(" ") + 1:]
+                if lo + width < len(s):
+                    piece = piece[: piece.rfind(" ")] + "…"
+                s = piece
+            s = htmllib.unescape(s.strip())
+            if exclude and re.search(exclude, s, re.I):
+                continue
             if s and s not in out:
                 out.append(s)
             if len(out) >= max_n:

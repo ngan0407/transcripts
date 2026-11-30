@@ -174,9 +174,19 @@ def parse_blocks(blocks: list[dict], h1: str, url: str, ticker: str, company: st
         elif turns:
             turns[-1]["text"] += "\n" + b["text"]
     turns = assign_sections(turns)
-    for t in turns:   # anyone not in the participants list who speaks in Q&A is an analyst
+    # speakers missing from the participants list who talk in Q&A: an analyst asks (question marks, short
+    # turns); an executive answers (long turns, no questions) - Fool's list sometimes omits executives
+    by_sp: dict[str, list[dict]] = {}
+    for t in turns:
         if t["section"] == "qa" and t["role_class"] in ("unknown", "other") and t["speaker"] != "Operator":
-            t["role_class"], t["role"] = "analyst", t["role"] or "Analyst"
+            by_sp.setdefault(t["speaker"], []).append(t)
+    for sp, ts in by_sp.items():
+        asks = sum(1 for t in ts if "?" in t["text"])
+        avg = sum(len(t["text"].split()) for t in ts) / len(ts)
+        is_analyst = asks >= max(1, len(ts) // 2) or (asks and avg < 120)
+        for t in ts:
+            t["role_class"] = "analyst" if is_analyst else "executive"
+            t["role"] = t["role"] or ("Analyst" if is_analyst else "Executive (not in participant list)")
     title = htmllib.unescape((h1 or "").strip()) or f"{ticker} earnings call"
     return {
         "ticker": ticker.upper(), "company": company, "event_type": "earnings",

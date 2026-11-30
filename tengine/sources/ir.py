@@ -99,7 +99,9 @@ def list_for_ticker(cfg: Settings, ticker: str) -> list[dict]:
 
 
 def fetch_text(cfg: Settings, url: str) -> str:
-    if re.search(r"\.pdf(\?|$)", url, re.I):
-        return pdf_text(http.get(cfg, url, binary=True))
+    """IR links often hide PDFs behind extension-less URLs (/static-files/<id>): decide by content."""
+    data = http.get(cfg, url, binary=True)
+    if data[:5] == b"%PDF-":
+        return pdf_text(data)
     from .sec import html_to_text
-    return html_to_text(http.get(cfg, url))
+    return html_to_text(data.decode("utf-8", errors="replace"))
