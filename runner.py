@@ -121,7 +121,13 @@ class Handler(BaseHTTPRequestHandler):
             job = next((j for j in RUNS if j["id"] == jid), None)
             if not job:
                 return self._send(404, {"error": "unknown id"})
-            log = Path(job.get("log_path", "")).read_text(encoding="utf-8", errors="replace") if job.get("log_path") else ""
+            log = ""
+            if job.get("log_path"):
+                try:       # the log is open for writing by the run: read the bytes, never fail the request
+                    with open(job["log_path"], "rb") as fh:
+                        log = fh.read().decode("utf-8", errors="replace")
+                except OSError as e:
+                    log = f"(log not readable yet: {e})"
             return self._send(200, {"id": jid, "cmd": job["cmd"], "state": job["state"], "exit": job["exit"],
                                     "log": log[-60000:]})
         return self._send(404, {"error": "not found"})
@@ -140,6 +146,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    if sys.stderr is None:      # pythonw has no console: keep server errors in a file instead of losing them
+        LOGS.mkdir(parents=True, exist_ok=True)
+        sys.stderr = sys.stdout = open(LOGS / "desk.log", "a", encoding="utf-8", buffering=1)
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     except OSError:
