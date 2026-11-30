@@ -32,6 +32,7 @@ DEFAULTS = {
     "per_run_cap": 100,            # transcripts per run
     "max_scrolls": 400,            # per transcript
     "event_types": ["earnings", "conference", "fireside", "investor_day"],
+    "use_phone": True,             # read from the user's own phone over USB (adb); never start the emulator then
     "avd": "Pixel_7",              # emulator phone started/stopped by the extractor when none is running
     "auto_start": True,            # start the emulator if no device is connected
     "auto_stop": True,             # shut it down after the run (only if the extractor started it)
@@ -343,7 +344,7 @@ class App:
             import uiautomator2 as u2   # optional dependency, laptop only
         except ImportError as e:
             raise Stop("uiautomator2 not installed: python -m pip install uiautomator2") from e
-        self.d = u2.connect(self.conf["device_serial"] or None)
+        self.d = u2.connect(self.conf["device_serial"] or CURRENT["serial"] or None)
         return self.d
 
     def pause(self, key: str = "pause_s"):
@@ -514,6 +515,9 @@ def devices(adb: str) -> list[str]:
     return [l.split()[0] for l in out.splitlines()[1:] if len(l.split()) >= 2 and l.split()[-1] == "device"]
 
 
+CURRENT = {"serial": ""}          # device chosen for this run (phone or emulator)
+
+
 class Emulator:
     """Starts the phone headless when nothing is connected and shuts it down afterwards (quick-boot snapshot keeps
     the user's sign-ins), so the emulator only runs while a pull runs. A phone the user opened is left running."""
@@ -529,10 +533,17 @@ class Emulator:
             raise Stop("adb not found: add E:\\Android\\Sdk\\platform-tools to PATH")
         subprocess.run([self.adb, "start-server"], capture_output=True, timeout=60)
         devs = devices(self.adb)
+        if self.conf["use_phone"]:
+            devs = [d for d in devs if not d.startswith("emulator-")]
         if devs:
             self.serial = self.conf["device_serial"] or devs[0]
-            self.log(f"emulator     using the running phone {self.serial}")
+            CURRENT["serial"] = self.serial
+            self.log(f"device       using {'your phone' if not self.serial.startswith('emulator-') else 'the emulator'} "
+                     f"{self.serial}")
+            self._stay_awake(True)
             return self
+        if self.conf["use_phone"]:
+            raise Stop("phone not connected: plug it in by USB, unlock it and accept 'Allow USB debugging'")
         if not self.conf["auto_start"]:
             raise Stop("no phone running and auto_start is off: start Pixel 7 in Android Studio")
         sdk = _sdk()
@@ -562,7 +573,16 @@ class Emulator:
         self.__exit__(None, None, None)
         raise Stop(f"emulator did not boot within {self.conf['boot_timeout_s']} s")
 
+    def _stay_awake(self, on: bool):
+        if self.serial and not self.serial.startswith("emulator-"):
+            subprocess.run([self.adb, "-s", self.serial, "shell", "svc", "power", "stayon", "usb" if on else "false"],
+                           capture_output=True, timeout=30)
+            if on:
+                subprocess.run([self.adb, "-s", self.serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"],
+                               capture_output=True, timeout=30)
+
     def __exit__(self, *exc):
+        self._stay_awake(False)
         if self.started and self.conf["auto_stop"] and self.adb:
             subprocess.run([self.adb, "-s", self.serial or "emulator-5554", "emu", "kill"], capture_output=True,
                            timeout=60)
@@ -651,7 +671,14 @@ def doctor(cfg: Settings, log=print) -> bool:
     log(f"devices      {devs or '[none] start Pixel 7 (quartr-pull starts it by itself)'}")
     if not devs:
         return False
-    serial = settings(cfg)["device_serial"] or devs[0]
+    conf = settings(cfg)
+    phones = [d for d in devs if not d.startswith("emulator-")]
+    if conf["use_phone"] and not phones:
+        log("phone        [none] plug in your phone by USB, unlock it, accept 'Allow USB debugging'")
+        return False
+    serial = conf["device_serial"] or (phones or devs)[0]
+    CURRENT["serial"] = serial
+    log(f"using        {serial} ({'phone' if serial in phones else 'emulator'})")
     pk = subprocess.run([adb, "-s", serial, "shell", "pm", "list", "packages"], capture_output=True, text=True).stdout
     pkgs = [l.split(":", 1)[1].strip() for l in pk.splitlines() if "quartr" in l.lower()]
     log(f"Quartr app   {pkgs or '[not installed] install Quartr from the Play Store in the emulator'}")
