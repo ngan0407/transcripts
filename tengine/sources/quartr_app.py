@@ -39,7 +39,8 @@ DEFAULTS = {
     "emulator_args": ["-no-boot-anim", "-no-audio"],
     "boot_timeout_s": 300,
     "selectors": {                 # matched case-insensitively against text / content-desc / resource-id
-        "search": ["search"],
+        "search": ["companies & transcripts", "search"],
+        "explore_tab": ["explore"],
         "transcript_tab": ["transcript"],
         "login_words": ["log in", "sign in", "create account", "continue with google", "enter your email"],
         "error_words": ["something went wrong", "no internet", "try again later", "error"],
@@ -137,7 +138,7 @@ def merge_pages(pages: list[list[str]], min_overlap: int = 2) -> list[str]:
 
 
 def is_blocked(lines: list[str], sel: dict) -> str | None:
-    low = " ".join(lines[:60]).lower()
+    low = " | ".join(l for l in lines[:60] if len(l) <= 40).lower()      # buttons/titles, not transcript text
     for kind in ("login_words", "paywall_words", "error_words"):
         if any(w in low for w in sel.get(kind, [])) and (kind != "error_words" or len(lines) < 25):
             return kind.split("_")[0]
@@ -176,9 +177,130 @@ def _iso(s: str) -> str:
     return ""
 
 
+MON = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+ROW_DATE = re.compile(rf"^(\d{{1,2}}) ({MON})[a-z]*\.?(?:,? (\d{{4}}))?$")
+NOT_TITLE = {"transcript", "slides", "report", "play", "menu", "audio"}
+
+
+def event_kind(title: str) -> str:
+    t = title.lower()
+    if re.search(r"\b(q[1-4]|h[12]|fy|half[- ]year|full[- ]year|quarter|earnings|results)\b", t):
+        return "earnings"
+    if "fireside" in t:
+        return "fireside"
+    if any(w in t for w in ("investor day", "capital markets", "analyst day", "investor update")):
+        return "investor_day"
+    return "conference"          # conferences, briefings, product events
+
+
+def parse_event_rows(nodes: list[Node], today: date | None = None) -> list[dict]:
+    """Company page, Events tab -> [{title, date, event_type, transcript, menu:(x,y), row:(x,y)}] top to bottom.
+    A row is a wide clickable box; its labels give title, day-month (year from the section header) and the
+    'Transcript' marker; the row's 'Menu' button opens Add to queue / Transcript / Slides / Report."""
+    today = today or date.today()
+    rows = [n for n in nodes if n.clickable and n.bounds[2] - n.bounds[0] > 900 and 90 <= n.bounds[3] - n.bounds[1] <= 200
+            and 420 <= n.bounds[1] < 2020]          # rows under the sticky company header are skipped
+    years = [(n.bounds[1], int(n.label)) for n in nodes if re.fullmatch(r"20\d\d", n.label or "") and n.bounds[0] < 120]
+    out = []
+    for r in rows:
+        x0, y0, x1, y1 = r.bounds
+        inside = [n for n in nodes if n is not r and x0 <= n.bounds[0] and n.bounds[2] <= x1 + 2
+                  and y0 <= n.bounds[1] < y1]
+        labels = [n.label for n in inside if n.label]
+        menu = next((n for n in inside if n.label == "Menu"), None)
+        labels_left = [n.label for n in inside if n.label and n.bounds[0] < 420]
+        title = next((l for l in labels_left if l.lower() not in NOT_TITLE and not ROW_DATE.match(l)
+                      and not re.fullmatch(r"\d{1,2}:\d{2}\s*[AP]M", l)), "")
+        dl = next((ROW_DATE.match(l) for l in labels if ROW_DATE.match(l)), None)
+        if not title or not dl:
+            continue
+        year = int(dl.group(3)) if dl.group(3) else next((y for top, y in reversed(years) if top < y0), today.year)
+        try:
+            d = datetime.strptime(f"{dl.group(1)} {dl.group(2)} {year}", "%d %b %Y").date()
+        except ValueError:
+            continue
+        out.append({"title": title, "date": d.isoformat(), "event_type": event_kind(title),
+                    "transcript": "Transcript" in labels, "menu": menu.center if menu else None, "row": r.center,
+                    "future": d > today})
+    return out
+
+
+def parse_cards(nodes: list[Node], bottom: int = 2020) -> list[dict]:
+    """Transcript screen -> [{speaker, role, text}] for the paragraphs on screen. Each paragraph is one text node
+    (full text even when clipped); the name and role lines sit just above it, indented further right."""
+    cards = [n for n in nodes if n.clickable and 40 <= n.bounds[0] <= 90 and n.bounds[2] - n.bounds[0] > 900]
+    paras = [n for n in nodes if n.text and 80 <= n.bounds[0] <= 140 and n.bounds[2] - n.bounds[0] > 500
+             and n.bounds[1] < bottom]
+    heads = [n for n in nodes if n.text and 180 <= n.bounds[0] <= 240 and n.bounds[2] - n.bounds[0] < 700]
+    out = []
+    for p in paras:
+        box = min((c for c in cards if c.bounds[1] <= p.bounds[1] < c.bounds[3]),
+                  key=lambda c: c.bounds[3] - c.bounds[1], default=None)
+        lo, hi = (box.bounds[1], p.bounds[1]) if box else (p.bounds[1] - 160, p.bounds[1])
+        hs = [h.text.strip() for h in heads if lo <= h.bounds[1] < hi]
+        if len(hs) >= 2:
+            name, role = hs[0], hs[1]
+        elif len(hs) == 1:
+            name, role = (hs[0], "") if hs[0].lower() not in ("analyst", "operator") else ("", hs[0])
+        else:
+            name, role = "", ""
+        if not name and role.lower() == "operator":
+            name, role = "Operator", ""
+        out.append({"speaker": name, "role": role, "text": p.text.strip()})
+    return out
+
+
+def merge_cards(acc: list[dict], page: list[dict]) -> int:
+    """Append the new paragraphs of a scrolled page to acc (overlap by text); fill missing speakers. -> new count."""
+    keys = [c["text"] for c in acc]
+    pk = [c["text"] for c in page]
+    k = 0
+    for n in range(min(len(keys), len(pk)), 0, -1):
+        if keys[-n:] == pk[:n]:
+            k = n
+            break
+    if not k and keys:
+        idx = [i for i, t in enumerate(pk) if t == keys[-1]]
+        k = idx[-1] + 1 if idx else 0
+    for i in range(min(k, len(page))):          # speaker seen now but clipped before
+        a = acc[len(acc) - k + i]
+        if not a["speaker"] and page[i]["speaker"]:
+            a["speaker"], a["role"] = page[i]["speaker"], page[i]["role"] or a["role"]
+    new = page[k:]
+    acc.extend(dict(c) for c in new)
+    return len(new)
+
+
+def cards_to_lines(cards: list[dict]) -> list[str]:
+    out, last = [], None
+    for c in cards:
+        who = c["speaker"] or (last or "Unknown")
+        if c["speaker"] == "" and c["role"]:
+            who = c["role"]                      # e.g. an analyst whose name line was clipped
+        out.append(f"@@ {who} | {c['role']}")
+        out.append(c["text"])
+        last = who
+    return out
+
+
+def lines_to_turns(lines: list[str]) -> list[dict]:
+    from ..transcript import assign_sections, classify_role
+    turns, cur = [], None
+    for ln in lines:
+        if ln.startswith("@@ "):
+            who, _, role = ln[3:].partition(" | ")
+            cur = {"speaker": who.strip() or "Unknown", "role": role.strip(), "firm": "", "text": ""}
+            turns.append(cur)
+        elif cur is not None and ln.strip():
+            cur["text"] = (cur["text"] + "\n" + ln.strip()).strip()
+    for t in turns:
+        t["role_class"] = "operator" if t["speaker"].lower() == "operator" else classify_role(t["role"])
+    return assign_sections([t for t in turns if t["text"]])
+
+
 def to_transcript(ticker: str, company: str, event: dict, lines: list[str]) -> dict:
     from ..transcript import parse_plain, speakers_of
-    turns = parse_plain("\n".join(lines))
+    turns = lines_to_turns(lines) if any(l.startswith("@@ ") for l in lines) else parse_plain("\n".join(lines))
     return {"ticker": ticker.upper(), "company": company, "event_type": event.get("event_type", "earnings"),
             "date": event.get("date") or date.today().isoformat(), "title": event.get("title", f"{ticker} event"),
             "source_url": f"quartr-app://{ticker.upper()}/{event.get('date', '')}", "source_kind": "quartr_app",
@@ -189,6 +311,18 @@ def to_transcript(ticker: str, company: str, event: dict, lines: list[str]) -> d
 
 class Stop(Exception):
     """Login prompt, paywall, error screen or missing tool: stop and tell the user (never work around it)."""
+
+
+def type_text(d, text: str, clear: bool = True):
+    """Type through `adb shell input` (uiautomator2's key injection fails on Android 17 / API 37)."""
+    if clear:
+        d.shell("input keyevent KEYCODE_MOVE_END")
+        d.shell("input keyevent " + " ".join(["KEYCODE_DEL"] * 40))
+    d.shell(["input", "text", text.replace(" ", "%s")])
+
+
+def key(d, name: str):
+    d.shell(f"input keyevent KEYCODE_{name.upper()}")
 
 
 class App:
@@ -232,69 +366,126 @@ class App:
         self.d.click(x, y)
         self.pause()
 
+    def dump(self) -> list[Node]:
+        return parse_dump(self.d.dump_hierarchy())
+
+    def wait_for(self, test, tag: str, tries: int = 8, gap: float = 0.7) -> list[Node]:
+        for _ in range(tries):
+            nodes = self.dump()
+            if test(nodes):
+                return nodes
+            time.sleep(gap)
+        self.read(tag)                         # saves the screen for checking and stops on login/error screens
+        raise Stop(f"{tag}: expected screen not reached (see {self.dumps})")
+
+    def click(self, xy, pause: bool = True):
+        self.d.click(*xy)
+        if pause:
+            self.pause()
+
     def open(self):
         pkg = self.conf["package"]
         if not pkg:
             raise Stop("config/quartr.json has no package: run `python run.py quartr-doctor` first")
-        self.d.app_start(pkg, stop=False)
-        self.pause()
-        return self.read("home")
+        self.d.app_start(pkg, stop=True)        # fresh start = known screen (Home)
+        return self.wait_for(lambda ns: any(n.label == "Explore" and n.bounds[1] > 2100 for n in ns), "home", 15, 1.0)
 
     def open_company(self, ticker: str, company: str = "") -> list[Node]:
-        nodes = self.read("before_search")
-        box = find(nodes, self.conf["selectors"]["search"])
-        if not box:
-            raise Stop("search box not found (see the dump); update selectors.search in config/quartr.json")
-        self.tap(box, "search")
-        self.d.send_keys(ticker, clear=True)
-        self.pause()
-        nodes = self.read(f"search_{ticker}")
-        hit = next((n for n in nodes if n.label and re.search(rf"\b{re.escape(ticker)}\b", n.label)
-                    and n.bounds[1] > box.bounds[3]), None)
-        if not hit and company:
-            hit = find([n for n in nodes if n.bounds[1] > box.bounds[3]], [company.split()[0]])
+        nodes = self.open()
+        tab = next(n for n in nodes if n.label == "Explore" and n.bounds[1] > 2100)
+        self.click(tab.center, False)
+        sel = self.conf["selectors"]["search"]
+        nodes = self.wait_for(lambda ns: find(ns, sel) is not None, "explore")
+        self.click(find(nodes, sel).center, False)
+        time.sleep(0.8)
+        type_text(self.d, ticker)
+        nodes = self.wait_for(lambda ns: any(n.label == "Companies" and n.bounds[1] < 500 for n in ns), "search")
+        self.click(next(n for n in nodes if n.label == "Companies" and n.bounds[1] < 500).center, False)
+        time.sleep(1.2)
+        nodes = self.dump()
+        rows = [n for n in nodes if n.clickable and n.bounds[2] - n.bounds[0] > 900 and 450 <= n.bounds[1] < 1500]
+        hit = None
+        for r in rows:
+            inside = [n.label for n in nodes if n.label and r.bounds[1] <= n.bounds[1] < r.bounds[3]]
+            if ticker.upper() in [l.upper() for l in inside] or (company and inside and
+                                                               company.split()[0].lower() in inside[0].lower()):
+                hit = r
+                break
         if not hit:
-            raise Stop(f"{ticker}: no search result")
-        self.tap(hit, f"result_{ticker}")
-        return self.read(f"company_{ticker}")
+            self.read(f"search_{ticker}")
+            raise Stop(f"{ticker}: not in Quartr's company results")
+        self.click((hit.bounds[0] + 300, (hit.bounds[1] + hit.bounds[3]) // 2), False)
+        nodes = self.wait_for(lambda ns: any(n.label == "Events" and n.bounds[1] < 900 for n in ns), f"company_{ticker}")
+        self.click(next(n for n in nodes if n.label == "Events" and n.bounds[1] < 900).center, False)
+        return self.wait_for(lambda ns: bool(parse_event_rows(ns)), f"events_{ticker}", 10, 0.8)
 
-    def events(self, nodes: list[Node]) -> list[tuple[dict, Node]]:
-        out = []
-        for n in nodes:
-            evs = parse_events([n.label])
-            if evs:
-                ev = evs[0]
-                if not ev["date"]:
-                    i = nodes.index(n)
-                    d = DATE_RX.search(" ".join(m.label for m in nodes[i:i + 4]))
-                    ev["date"] = _iso(d.group(1)) if d else ""
-                out.append((ev, n))
+    def event_list(self, nodes: list[Node], want: int, since: str = "") -> list[dict]:
+        """Past events with a transcript, newest first, scrolling the list a little if needed."""
+        seen, out = set(), []
+        for _ in range(4):
+            for ev in parse_event_rows(nodes):
+                k = (ev["title"], ev["date"])
+                if k in seen or ev["future"] or not ev["transcript"]:
+                    continue
+                seen.add(k)
+                if since and ev["date"] < since:
+                    return out
+                out.append(ev)
+            if len(out) >= want:
+                break
+            self.d.swipe_ext("up", scale=0.6)
+            time.sleep(0.8)
+            nodes = self.dump()
         return out
 
-    def read_transcript(self, tag: str) -> list[str]:
-        nodes = self.read(f"event_{tag}")
-        tab = find(nodes, self.conf["selectors"]["transcript_tab"])
-        if not tab:
-            raise Stop(f"{tag}: no transcript button/tab on the event screen (see the dump)")
-        self.tap(tab, f"transcript_{tag}")
-        pages, same = [], 0
-        for i in range(int(self.conf["max_scrolls"])):
-            nodes = self.read(f"t_{tag}_{i:03d}") if i % 10 == 0 else parse_dump(self.d.dump_hierarchy())
-            page = [ln for ln in screen_text(nodes) if len(ln) > 1]
-            if pages and page == pages[-1]:
-                same += 1
-                if same >= 2:
-                    break
-            else:
-                same = 0
-                pages.append(page)
+    def find_row(self, ev: dict) -> dict | None:
+        for i in range(8):
+            for r in parse_event_rows(self.dump()):
+                if (r["title"], r["date"]) == (ev["title"], ev["date"]) and r["menu"]:
+                    return r
+            self.d.swipe_ext("up" if i < 4 else "down", scale=0.6)
+            time.sleep(0.8)
+        return None
+
+    def read_transcript(self, ev: dict) -> list[str]:
+        row = self.find_row(ev)
+        if not row:
+            raise Stop(f"{ev['title']}: row not found again")
+        self.click(row["menu"], False)
+        nodes = self.wait_for(lambda ns: any(n.label == "Transcript" and n.bounds[0] > 450 for n in ns), "menu", 6, 0.5)
+        self.click(next(n for n in nodes if n.label == "Transcript" and n.bounds[0] > 450).center, False)
+        self.wait_for(lambda ns: any(n.label == "Transcript settings" for n in ns), "transcript", 10, 0.8)
+        sp = self.conf["scroll_pause_s"]
+        # text renders after the first scroll; then go to the top (the app may open at the audio position)
+        self.d.swipe_ext("up", scale=0.3)
+        time.sleep(sp[0])
+        top, same = None, 0
+        for _ in range(int(self.conf["max_scrolls"])):
+            cards = parse_cards(self.dump())
+            first = cards[0]["text"] if cards else None
+            same = same + 1 if first == top else 0
+            if same >= 2:
+                break
+            top = first
+            self.d.swipe_ext("down", scale=0.9)
+            time.sleep(sp[0] / 2)
+        acc: list[dict] = []
+        idle = 0
+        for _ in range(int(self.conf["max_scrolls"])):
+            new = merge_cards(acc, parse_cards(self.dump()))
+            idle = idle + 1 if new == 0 else 0
+            if idle >= 3:
+                break
             self.d.swipe_ext("up", scale=0.8)
-            self.pause("scroll_pause_s")
-        return merge_pages(pages)
+            time.sleep(random.uniform(*sp))
+        if not acc:
+            self.read("transcript_empty")
+            raise Stop(f"{ev['title']}: transcript screen had no text")
+        return cards_to_lines(acc)
 
     def back(self, n: int = 1):
         for _ in range(n):
-            self.d.press("back")
+            key(self.d, "back")
             self.pause("scroll_pause_s")
 
 
@@ -379,6 +570,66 @@ class Emulator:
         return False
 
 
+def probe(cfg: Settings, steps: str, log=print):
+    """Calibration helper: run 'tap:Label; type:text; back; swipe:up; wait:2; dump:tag' steps on the app and log a
+    compact view of each dumped screen (labels with positions). Reads/taps only; never types into sign-in fields."""
+    with Emulator(cfg, log):
+        app = App(cfg, log)
+        app.connect()
+        if not app.conf["package"]:
+            raise Stop("run quartr-doctor first")
+        for raw in [x.strip() for x in steps.split(";") if x.strip()]:
+            op, _, arg = raw.partition(":")
+            op = op.strip().lower()
+            if op == "start":
+                app.d.app_start(app.conf["package"], stop=arg.strip() == "fresh")
+                time.sleep(2)
+            elif op in ("tap", "tapn"):
+                label, _, nth = arg.partition("#")
+                nodes = parse_dump(app.d.dump_hierarchy())
+                hits = [n for n in nodes if label.strip().lower() in f"{n.text} {n.desc}".lower()]
+                if not hits:
+                    log(f"[{raw}] not found")
+                    continue
+                n = hits[int(nth) if nth.strip() else 0]
+                app.d.click(*n.center)
+                log(f"[{raw}] tapped '{n.label}' at {n.center}")
+                time.sleep(1.5)
+            elif op == "xy":
+                x, y = (int(v) for v in arg.split(","))
+                app.d.click(x, y)
+                time.sleep(1.5)
+            elif op == "type":
+                if any(w in arg.lower() for w in ("@", "password")):
+                    raise Stop("probe never types credentials")
+                type_text(app.d, arg)
+                time.sleep(2)
+            elif op == "enter":
+                key(app.d, "enter")
+                time.sleep(2)
+            elif op == "back":
+                key(app.d, "back")
+                time.sleep(1.2)
+            elif op == "swipe":
+                app.d.swipe_ext(arg.strip() or "up", scale=0.8)
+                time.sleep(1)
+            elif op == "wait":
+                time.sleep(float(arg or 2))
+            elif op == "dump":
+                xml = app.d.dump_hierarchy()
+                app.dumps.mkdir(parents=True, exist_ok=True)
+                tag = re.sub(r"\W+", "_", arg.strip() or "screen")
+                (app.dumps / f"probe_{tag}.xml").write_text(xml, encoding="utf-8")
+                log(f"--- screen {tag}")
+                for n in parse_dump(xml):
+                    if n.label and "systemui" not in n.rid:
+                        log(f"  {n.bounds[1]:>4},{n.bounds[0]:<4} {'*' if n.clickable else ' '} {n.label[:110]}")
+                    elif n.clickable and n.bounds[3] - n.bounds[1] > 40:
+                        log(f"  {n.bounds[1]:>4},{n.bounds[0]:<4} * [box {n.bounds}]")
+            else:
+                log(f"[{raw}] unknown step")
+
+
 def raw_path(cfg: Settings, ticker: str, ev: dict) -> Path:
     from ..transcript import slugify
     return cfg.data / "raw" / "quartr" / ticker.upper() / f"{ev.get('date') or 'undated'}_{slugify(ev['title'])}.txt"
@@ -436,46 +687,52 @@ def _pull(cfg: Settings, wanted: list[dict], dry_run: bool, process, log) -> lis
     from .. import transcript as T
     app = App(cfg, log)
     app.connect()
-    app.open()
     cap = 1 if dry_run else int(app.conf["per_run_cap"])
     types = set(app.conf["event_types"])
     done: list[str] = []
+    t0 = time.time()
     for w in wanted:
         if len(done) >= cap:
             log(f"per-run cap {cap} reached")
             break
-        tk = w["ticker"]
+        tk, want = w["ticker"], int(w.get("max_events", 1))
         try:
             nodes = app.open_company(tk, w.get("company", ""))
+            evs = [e for e in app.event_list(nodes, want, w.get("since", "")) if e["event_type"] in types][:want]
         except Stop as e:
             log(f"  {tk}: {e}")
             if "stopped:" in str(e):
                 raise
             continue
-        evs = [(ev, n) for ev, n in app.events(nodes) if ev["event_type"] in types]
-        if w.get("since"):
-            evs = [(ev, n) for ev, n in evs if not ev["date"] or ev["date"] >= w["since"]]
-        log(f"  {tk}: {len(evs)} events on screen")
-        for ev, node in evs[: w.get("max_events", 1)]:
+        log(f"  {tk}: {len(evs)} event(s) with transcripts: " + "; ".join(f"{e['title']} {e['date']}" for e in evs))
+        for ev in evs:
             path = raw_path(cfg, tk, ev)
             if path.exists():
-                log(f"    cached {path.name}")
                 lines = path.read_text(encoding="utf-8").splitlines()[2:]
+                log(f"    cached {path.name}")
             else:
-                app.tap(node, f"event_{tk}")
-                lines = app.read_transcript(f"{tk}_{ev['date']}")
+                try:
+                    lines = app.read_transcript(ev)
+                except Stop as e:
+                    log(f"    {e}")
+                    if "stopped:" in str(e):
+                        raise
+                    continue
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"# {ev['title']} | {ev['date']} | {ev['event_type']}\n\n" + "\n".join(lines),
                                 encoding="utf-8")
-                app.back(2)
+                key(app.d, "back")
+                time.sleep(1.0)
             tr = to_transcript(tk, w.get("company", ""), ev, lines)
-            log(f"    read {ev['title']} ({ev['date']}): {len(lines)} lines, {len(tr['turns'])} turns, "
-                f"{sum(1 for t in tr['turns'] if t.get('section') == 'qa')} in Q&A")
+            log(f"    read {ev['title']} ({ev['date']}): {len(tr['turns'])} turns, "
+                f"{sum(1 for t in tr['turns'] if t.get('section') == 'qa')} in Q&A, "
+                f"{sum(len(t['text'].split()) for t in tr['turns'])} words")
             if not dry_run:
                 sigs, extra = process(cfg, tr) if process else ([], None)
                 T.save(cfg, tr, sigs, extra)
             done.append(str(path))
             if len(done) >= cap:
                 break
-        app.back(1)
+    log(f"Quartr: {len(done)} transcript(s) in {time.time() - t0:.0f} s")
     return done
+

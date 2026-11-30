@@ -439,3 +439,39 @@ def test_guidance_move_precision():
     assert E.guidance_move("We continue to expect 5 gigawatts of contracted power by year-end, up from more than 4 gigawatts today.") == "stated"
     assert E.guidance_move("we expect the transaction to lower our operating margin by up to 100 basis points") == "stated"
     assert E.guidance_move("We are lowering our full-year revenue outlook to $2 billion") == "lowered"
+
+
+def test_quartr_compose_screens():
+    from datetime import date
+    from tengine.sources import quartr_app as Q
+
+    def node(b, text="", desc="", click=False):
+        return (f'<node text="{text}" content-desc="{desc}" resource-id="" class="android.view.View" '
+                f'clickable="{str(click).lower()}" scrollable="false" bounds="[{b[0]},{b[1]}][{b[2]},{b[3]}]"/>')
+    ev = "".join([node((63, 1680, 150, 1720), "2026"),
+                  node((37, 1749, 1043, 1907), click=True), node((786, 1766, 912, 1892), desc="Menu", click=True),
+                  node((194, 1778, 600, 1820), "Blacklift Unveiling Event"), node((252, 1831, 330, 1866), "12 Nov"),
+                  node((199, 1836, 231, 1868), desc="Transcript"),
+                  node((37, 1910, 1043, 2010), click=True), node((194, 1939, 400, 1980), "Q3 2025"),
+                  node((352, 1992, 500, 2020), "11 Nov, 2025")])
+    rows = Q.parse_event_rows(Q.parse_dump(f"<hierarchy>{ev}</hierarchy>"), date(2026, 11, 30))
+    assert [(r["title"], r["date"], r["event_type"], r["transcript"]) for r in rows] == [
+        ("Blacklift Unveiling Event", "2026-11-12", "conference", True), ("Q3 2025", "2025-11-11", "earnings", False)]
+    assert rows[0]["menu"] == (849, 1829)
+    page1 = "".join([node((63, 433, 1017, 1418), click=True), node((210, 482, 416, 523), "Abel Avellan"),
+                     node((210, 523, 464, 558), "Chairman and CEO"), node((105, 585, 975, 1376), "We are on track."),
+                     node((63, 1439, 1017, 1974), click=True), node((210, 1488, 416, 1529), "Analyst"),
+                     node((105, 1591, 975, 1932), "What about capex?")])
+    page2 = "".join([node((105, 28, 975, 154), "What about capex?"),
+                     node((63, 433, 1017, 1418), click=True), node((210, 482, 416, 523), "Andrew Johnson"),
+                     node((210, 523, 464, 558), "CFO"), node((105, 585, 975, 1376), "Capex was $310m.")])
+    acc = []
+    assert Q.merge_cards(acc, Q.parse_cards(Q.parse_dump(f"<h>{page1}</h>"))) == 2
+    assert Q.merge_cards(acc, Q.parse_cards(Q.parse_dump(f"<h>{page2}</h>"))) == 1
+    lines = Q.cards_to_lines(acc)
+    assert lines[0] == "@@ Abel Avellan | Chairman and CEO" and lines[2] == "@@ Analyst | Analyst"
+    tr = Q.to_transcript("ASTS", "AST SpaceMobile", {"title": "Q3 2026", "date": "2026-11-10",
+                                                      "event_type": "earnings"}, lines)
+    assert [t["speaker"] for t in tr["turns"]] == ["Abel Avellan", "Analyst", "Andrew Johnson"]
+    assert Q.is_blocked(["Okay, the ASIC upgrade is on track and we will sign in the new partner next quarter."],
+                        Q.DEFAULTS["selectors"]) is None

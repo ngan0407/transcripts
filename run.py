@@ -227,6 +227,9 @@ def cmd_quartr_doctor(cfg: Settings, a):
 
 def cmd_quartr_dry_run(cfg: Settings, a):
     from tengine.sources import quartr_app
+    if getattr(a, "probe", ""):               # calibration steps (usable before the desk restarts)
+        quartr_app.probe(cfg, a.probe)
+        return
     secm = U.sec_map(cfg)
     tk = a.ticker.upper()
     done = quartr_app.pull(cfg, [{"ticker": tk, "company": (secm.get(tk) or {}).get("title", "")}], dry_run=True)
@@ -310,7 +313,7 @@ def main(argv=None):
     s = sub.add_parser("backfill"); s.add_argument("--tickers", default=""); s.add_argument("--top", type=int, default=10)
     s.add_argument("--n", type=int, default=2)
     sub.add_parser("quartr-doctor")
-    s = sub.add_parser("quartr-dry-run"); s.add_argument("--ticker", default="NVDA")
+    s = sub.add_parser("quartr-dry-run"); s.add_argument("--ticker", default="NVDA"); s.add_argument("--probe", default="")
     s = sub.add_parser("quartr-pull"); s.add_argument("--tickers", default=""); s.add_argument("--deepdive", default="")
     s.add_argument("--n", type=int, default=1); s.add_argument("--per-class", type=int, default=12)
     s = sub.add_parser("audio"); s.add_argument("--source", required=True); s.add_argument("--ticker", required=True)
