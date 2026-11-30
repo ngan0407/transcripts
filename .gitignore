@@ -1,0 +1,11 @@
+# never commit data, transcripts, reports, caches or keys
+data/
+reports/
+inbox/*
+!inbox/.gitkeep
+*.env
+api_key*
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc

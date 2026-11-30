@@ -1,0 +1,11 @@
+{
+ "note": "IR pages read per ticker (found 30 Nov 2026). Add more as needed; only listed pages are read.",
+ "NVDA": {"pages": ["https://investor.nvidia.com/financial-info/quarterly-results/default.aspx"]},
+ "MU": {"pages": ["https://investors.micron.com/financials/quarterly-results/default.aspx"]},
+ "INTC": {"pages": ["https://www.intc.com/news-events/ir-calendar"]},
+ "PANW": {"pages": ["https://investors.paloaltonetworks.com/financial-information/quarterly-results"]},
+ "CRWD": {"pages": ["https://ir.crowdstrike.com/results-filings/quarterly-results"]},
+ "ASTS": {"pages": ["https://investors.ast-science.com/quarterly-results"]},
+ "NBIS": {"pages": ["https://nebius.com/financials"]},
+ "BOX": {"pages": ["https://www.boxinvestorrelations.com/events/default.aspx"]}
+}

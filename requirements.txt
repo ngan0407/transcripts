@@ -1,0 +1,4 @@
+# core runs on the Python standard library (3.11+)
+pytest>=8
+pypdf>=4        # PDF transcripts (inbox, IR PDFs)
+reportlab>=4    # PDF reports

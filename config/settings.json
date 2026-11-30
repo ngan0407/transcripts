@@ -1,0 +1,14 @@
+{
+ "note": "Run settings. x_root / themes_root: the other systems' folders (read-only; relative to this folder). sec_contact_email: SEC needs an email in the User-Agent; left empty, the theme engine's contact is reused (read-only). max_names: universe cap per routine run.",
+ "max_names": 60,
+ "upcoming_days": 14,
+ "top_themes": 8,
+ "radar_names": 10,
+ "x_reports_for_matrix": 2,
+ "x_root": "../X",
+ "themes_root": "../Themes",
+ "sec_contact_name": "TranscriptEngine research",
+ "sec_contact_email": "",
+ "yahoo_bodies": false,
+ "deepdive_quarters": 8
+}

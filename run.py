@@ -1,0 +1,181 @@
+"""Transcript engine CLI (on demand; no schedules).
+
+  python run.py doctor                      what inputs and settings are visible
+  python run.py universe                    build data/universe.json (reads X + Themes read-only)
+  python run.py calendar                    build data/calendar.json
+  python run.py fetch [--tickers A,B] [--n 1] [--sources fool,sec,ir,yahoo] [--top 10]
+                                            fetch + process the latest event(s); writes data/coverage/<date>.json
+  python run.py inbox                       process files dropped into inbox\\
+  python run.py process                     re-run extraction on every stored transcript
+  python run.py coverage [--date D]         coverage table -> reports/<date>_coverage.md
+  python run.py report [--date D] [--days 7]   PDF + JSON -> reports/<date>_transcripts.pdf
+  python run.py deepdive <slug> [--stage search|quotes|rank|all]
+                                            theme dossier -> reports/deepdive/<date>_<slug>.pdf + .json
+  python run.py v0 [--top 10]               universe + calendar + inbox + fetch + coverage in one go
+Laptop: fetch, v0 and deepdive search/quotes need internet. Everything else runs offline.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime, timezone
+
+from tengine import calendar as C
+from tengine import coverage, deepdive, fetch, report
+from tengine import transcript as T
+from tengine import universe as U
+from tengine.config import Settings, load_json
+from tengine.process import process, reprocess_all
+
+
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def cmd_doctor(cfg: Settings, a):
+    print(f"root         {cfg.root}")
+    for label, p in (("X folder", cfg.x_root), ("Themes folder", cfg.themes_root)):
+        print(f"{label:12} {p} {'[OK]' if p.exists() else '[missing: carry on without it]'}")
+    board_path, _ = U.latest_board(cfg)
+    print(f"theme board  {board_path or '—'}")
+    print(f"X calls      {len(U.x_calls(cfg))} in calls files")
+    print(f"SEC map      {len(U.sec_map(cfg))} tickers")
+    ua = cfg.sec_user_agent()
+    print(f"SEC contact  {'[OK] set' if ua else '[missing] set sec_contact_email in config/settings.json'}")
+    try:
+        import pypdf  # noqa: F401
+        print("pypdf        [OK]")
+    except ImportError:
+        print("pypdf        [missing] pip install -r requirements.txt (needed for PDF transcripts / IR PDFs)")
+    try:
+        import reportlab  # noqa: F401
+        print("reportlab    [OK]")
+    except ImportError:
+        print("reportlab    [missing] pip install -r requirements.txt (needed for PDF reports)")
+    ir = load_json(cfg.root / "config" / "ir.json", {}) or {}
+    ir = {k: v for k, v in ir.items() if isinstance(v, dict)}
+    print(f"IR pages     {sum(len(v.get('pages', [])) for v in ir.values())} for {len(ir)} tickers")
+    print(f"transcripts  {len(T.index(cfg))} stored; inbox {len(fetch.inbox.pending(cfg))} waiting")
+
+
+def _universe(cfg: Settings) -> dict:
+    st = fetch.state(cfg)
+    cal = load_json(cfg.data / "calendar.json", []) or []
+    processed = {}
+    for r in T.index(cfg):
+        processed[r["ticker"]] = max(processed.get(r["ticker"], ""), r["date"])
+    uni = U.build(cfg, calendar=cal, processed=processed)
+    U.save(cfg, uni)
+    # calendar needs the universe's companies; universe tiers need the calendar: build both, then re-tier
+    cal = C.build(cfg, {n["ticker"]: n["company"] for n in uni["names"]}, st.get("last_results", {}))
+    C.save(cfg, cal)
+    uni = U.build(cfg, calendar=cal, processed=processed)
+    U.save(cfg, uni)
+    return uni
+
+
+def cmd_universe(cfg: Settings, a):
+    uni = _universe(cfg)
+    print(f"universe {len(uni['names'])} names (cap {uni['cap']}; {len(uni['over_cap'])} over cap; "
+          f"{len(uni['dropped'])} dropped as non-company)")
+    for n in uni["names"][: a.show]:
+        nxt = n["next_event"]["date_utc"][:10] if n["next_event"] else ""
+        print(f"  T{n['tier']} {n['ticker']:8} {n['company'][:34]:34} {nxt:10} {', '.join(n['why'][:4])}")
+
+
+def cmd_calendar(cfg: Settings, a):
+    _universe(cfg)
+    cal = load_json(cfg.data / "calendar.json", []) or []
+    print(f"calendar {len(cal)} events -> data/calendar.json")
+    for e in cal[:40]:
+        print(f"  {e['date_utc'][:16]} {e['ticker']:7} {e['event_type']:9} {e['source']} {e['time_note']}")
+
+
+def _names(cfg: Settings, a) -> list[dict]:
+    uni = load_json(cfg.data / "universe.json") or _universe(cfg)
+    by = {n["ticker"]: n for n in uni["names"]}
+    if a.tickers:
+        secm = U.sec_map(cfg)
+        out = []
+        for tk in [t.strip().upper() for t in a.tickers.split(",") if t.strip()]:
+            n = by.get(tk) or {"ticker": tk, "company": (secm.get(tk) or {}).get("title", ""),
+                               "cik": (secm.get(tk) or {}).get("cik")}
+            out.append(n)
+        return out
+    return uni["names"][: a.top]
+
+
+def cmd_fetch(cfg: Settings, a):
+    names = _names(cfg, a)
+    print(f"fetching {len(names)} names: {', '.join(n['ticker'] for n in names)}")
+    fetch.run(cfg, names, n=a.n, sources=tuple(a.sources.split(",")), process=process)
+    p = coverage.write(cfg, _today())
+    print(f"coverage -> {p}")
+
+
+def cmd_inbox(cfg: Settings, a):
+    out = fetch.run_inbox(cfg, process=process)
+    print(f"inbox: {len(out)} processed")
+
+
+def cmd_process(cfg: Settings, a):
+    print(f"reprocessed {reprocess_all(cfg)} transcripts")
+
+
+def cmd_coverage(cfg: Settings, a):
+    p = coverage.write(cfg, a.date or _today())
+    print(p.read_text(encoding="utf-8") if p else "no coverage file for that date (run fetch first)")
+
+
+def cmd_report(cfg: Settings, a):
+    p = report.render(cfg, a.date or _today(), a.days)
+    print(f"report -> {p}")
+
+
+def cmd_deepdive(cfg: Settings, a):
+    req = deepdive.request(cfg, a.slug)
+    if a.stage in ("search", "all"):
+        deepdive.search(cfg, req)
+    if a.stage in ("quotes", "all"):
+        deepdive.quotes(cfg, req)
+    if a.stage in ("rank", "all"):
+        jp, pp = deepdive.write(cfg, req)
+        print(f"dossier -> {jp}\n          {pp}")
+
+
+def cmd_v0(cfg: Settings, a):
+    uni = _universe(cfg)
+    print(f"universe {len(uni['names'])} names; calendar written")
+    fetch.run_inbox(cfg, process=process)
+    a.tickers = a.tickers or None
+    cmd_fetch(cfg, a)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Transcript engine")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("doctor")
+    s = sub.add_parser("universe"); s.add_argument("--show", type=int, default=60)
+    sub.add_parser("calendar")
+    for name in ("fetch", "v0"):
+        s = sub.add_parser(name)
+        s.add_argument("--tickers", default="")
+        s.add_argument("--top", type=int, default=10)
+        s.add_argument("--n", type=int, default=1)
+        s.add_argument("--sources", default="fool,sec,ir,yahoo")
+    sub.add_parser("inbox")
+    sub.add_parser("process")
+    s = sub.add_parser("coverage"); s.add_argument("--date", default="")
+    s = sub.add_parser("report"); s.add_argument("--date", default=""); s.add_argument("--days", type=int, default=7)
+    s = sub.add_parser("deepdive"); s.add_argument("slug"); s.add_argument("--stage", default="all",
+                                                                           choices=["search", "quotes", "rank", "all"])
+    a = ap.parse_args(argv)
+    cfg = Settings.load()
+    {"doctor": cmd_doctor, "universe": cmd_universe, "calendar": cmd_calendar, "fetch": cmd_fetch,
+     "inbox": cmd_inbox, "process": cmd_process, "coverage": cmd_coverage, "report": cmd_report,
+     "deepdive": cmd_deepdive, "v0": cmd_v0}[a.cmd](cfg, a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
